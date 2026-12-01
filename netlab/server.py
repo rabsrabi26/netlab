@@ -4,7 +4,11 @@ from urllib.parse import urlparse, parse_qs
 from . import __version__, discovery, perf, wifi, snmp, pcap
 from .store import Store
 
-WEB = os.path.join(os.path.dirname(__file__), "web", "index.html")
+WEB = os.path.join(os.path.dirname(__file__), "web")
+# Only these files are served; request paths are never turned into file paths.
+STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/app.js": ("app.js", "text/javascript"), "/logo.svg": ("logo.svg", "image/svg+xml")}
+CSP = "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 MAX_UPLOAD = 100 * 1024 * 1024
 
 def actions(store, captures):
@@ -53,9 +57,10 @@ def make_server(port, db_path):
             if not self.local(): return
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if u.path == "/":
-                with open(WEB, "rb") as f:
-                    self.send(200, f.read(), "text/html; charset=utf-8")
+            if u.path in STATIC:
+                name, ctype = STATIC[u.path]
+                with open(os.path.join(WEB, name), "rb") as f:
+                    self.send(200, f.read(), ctype + "; charset=utf-8", [("Content-Security-Policy", CSP)])
             elif u.path == "/api/info":
                 self.send(200, {**discovery.local_subnet(), "version": __version__})
             elif u.path == "/api/history":

@@ -1,4 +1,4 @@
-# NetLab
+# <img src="netlab/web/logo.svg" width="36" alt=""> NetLab
 
 A free network analyzer for wired and Wi-Fi work. Python standard library only: no pip packages,
 no licence keys. The dashboard runs in your browser and listens only on your own device.

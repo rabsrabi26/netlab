@@ -226,7 +226,7 @@ class Analyzer:
             raise ValueError("No packets found in the capture.")
         dur = max(self.last - self.first, 0)
         summary = {"packets": self.count, "bytes": self.bytes, "duration_s": round(dur, 3),
-                   "avg_mbps": round(self.bytes * 8 / dur / 1e6, 3) if dur >= 1 else None}
+                   "avg_mbps": round(self.bytes * 8 / dur / 1e6, 6) if dur >= 1 else None}
         return {"summary": summary, "findings": self.findings(),
                 "rows": [{"protocol": k, "packets": v} for k, v in self.protocols.most_common()],
                 "talkers": [{"source": k, "bytes": v} for k, v in self.talkers.most_common(10)],
