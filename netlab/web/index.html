@@ -17,7 +17,7 @@ button{cursor:pointer}button.go,nav button.on{background:var(--acc);border-color
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:5px 9px;text-align:left;white-space:nowrap}th{color:var(--mut)}
 canvas{max-width:100%}h3{margin:4px 0 8px;font-size:15px}section{display:none}section.on{display:block}
 </style></head><body>
-<header><h1>NetLab</h1><div class="hint">Scan and test only networks you own or have written permission to assess.</div><nav id="nav"></nav></header>
+<header><h1>NetLab <small id="ver" class="hint"></small></h1><div class="hint">Scan and test only networks you own or have written permission to assess.</div><nav id="nav"></nav></header>
 <main><div id="tabs"></div><div id="status" class="hint" role="status"></div><div id="out"></div></main>
 <script>
 const $=s=>document.querySelector(s);
@@ -99,5 +99,5 @@ for(const[kind,t]of Object.entries(TABS)){const b=el("button",{textContent:t.tit
   if(kind=="history")s.replaceChildren(historyTab())};
  $("#nav").append(b);$("#tabs").append(s)}
 $("#b-discovery").click();
-api("/api/info").then(i=>$("#s-discovery input").value=i.subnet).catch(()=>{});
+api("/api/info").then(i=>{$("#s-discovery input").value=i.subnet;$("#ver").textContent="v"+i.version}).catch(()=>{});
 </script></body></html>

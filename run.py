@@ -4,9 +4,10 @@
 import argparse, os, sys, webbrowser
 if sys.version_info < (3, 9):
     sys.exit("NetLab needs Python 3.9 or newer.")
-from netlab import perf, server
+from netlab import __version__, perf, server
 
 ap = argparse.ArgumentParser(description="NetLab network analyzer")
+ap.add_argument("--version", action="version", version=f"NetLab {__version__}")
 ap.add_argument("--port", type=int, default=8765)
 ap.add_argument("--db", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "netlab.db"))
 ap.add_argument("--no-browser", action="store_true")

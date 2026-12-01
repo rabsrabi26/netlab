@@ -1,4 +1,4 @@
-# NetLab 0.1
+# NetLab
 
 A free network analyzer for wired and Wi-Fi work. Python standard library only: no pip packages,
 no licence keys. The dashboard runs in your browser and listens only on your own device.
@@ -7,7 +7,9 @@ no licence keys. The dashboard runs in your browser and listens only on your own
 
 ## Start
 
-Needs Python 3.9 or newer. Unzip, open a terminal in the `netlab` folder.
+Needs Python 3.9 or newer. Clone this repository (or download a release), then open a terminal in the `netlab` folder.
+
+    git clone https://github.com/rabsrabi26/netlab.git
 
 | System | Steps |
 |---|---|
@@ -72,3 +74,25 @@ SNMPv3, traceroute, PDF reports, and a native Android app.
 ## Tests
 
     python3 -m unittest discover -s tests -t .
+
+## Version control
+
+- **Versions** follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. While below 1.0.0,
+  a MINOR release may contain breaking changes. The number lives in `netlab/__init__.py`.
+- **`main`** holds working code. Make each change on a short branch such as `feature/traceroute` or
+  `fix/netsh-parser`, then merge it through a pull request.
+- **Changes** are noted under *Unreleased* in [CHANGELOG.md](CHANGELOG.md).
+- **Releases** are annotated tags (`vX.Y.Z`).
+
+To release, for example 0.2.0:
+
+1. Set `__version__` in `netlab/__init__.py`.
+2. In `CHANGELOG.md`, rename *Unreleased* to the version and date, and add a new empty *Unreleased*.
+3. Run the tests, commit, and merge into `main`.
+4. Tag and push:
+
+       git switch main && git pull
+       git tag -a v0.2.0 -m "NetLab 0.2.0"
+       git push origin v0.2.0
+
+For research, record the version (`python run.py --version`) alongside your results.

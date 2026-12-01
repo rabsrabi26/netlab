@@ -1,7 +1,7 @@
 import json, os, sys, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
-from . import discovery, perf, wifi, snmp, pcap
+from . import __version__, discovery, perf, wifi, snmp, pcap
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(__file__), "web", "index.html")
@@ -57,7 +57,7 @@ def make_server(port, db_path):
                 with open(WEB, "rb") as f:
                     self.send(200, f.read(), "text/html; charset=utf-8")
             elif u.path == "/api/info":
-                self.send(200, discovery.local_subnet())
+                self.send(200, {**discovery.local_subnet(), "version": __version__})
             elif u.path == "/api/history":
                 self.send(200, store.list())
             elif u.path == "/api/run" and q.get("id", "").isdigit():

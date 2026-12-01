@@ -1,6 +1,6 @@
 import json, os, socket, struct, tempfile, threading, unittest, urllib.request, urllib.error
 from unittest import mock
-from netlab import discovery, perf, wifi, snmp, pcap, server
+from netlab import __version__, discovery, perf, wifi, snmp, pcap, server
 from netlab.store import Store
 
 def eth_ip(proto, payload, src="10.0.0.1", dst="10.0.0.2"):
@@ -74,6 +74,11 @@ class Tests(unittest.TestCase):
         ready.wait(5)
         r = perf.throughput("127.0.0.1", port[0], 1)
         self.assertTrue(all(x["Mbps"] > 0 for x in r["rows"]))
+
+    def test_version_is_in_changelog(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "CHANGELOG.md")
+        with open(path, encoding="utf-8") as f:
+            self.assertIn(f"## [{__version__}]", f.read())
 
     def test_ping_output_formats(self):
         for out, want in (("64 bytes from x: icmp_seq=1 ttl=64 time=0.42 ms", 0.42),
