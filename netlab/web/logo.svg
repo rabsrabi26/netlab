@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NetLab logo">
+  <rect width="64" height="64" rx="14" fill="#14243d"/>
+  <path d="M18 46V18" stroke="#3987e5" stroke-width="6" stroke-linecap="round"/>
+  <path d="M18 18L46 46" stroke="#eb6834" stroke-width="6" stroke-linecap="round"/>
+  <path d="M46 46V18" stroke="#1baf7a" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#fff"><circle cx="18" cy="18" r="6"/><circle cx="18" cy="46" r="6"/><circle cx="46" cy="46" r="6"/><circle cx="46" cy="18" r="6"/></g>
+</svg>

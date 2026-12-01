@@ -119,6 +119,11 @@ class Tests(unittest.TestCase):
             def call(path, data=None, headers={}):
                 return urllib.request.urlopen(urllib.request.Request(url + path, data, headers), timeout=10).read()
             self.assertIn(b"NetLab", call("/"))
+            for asset in ("/style.css", "/app.js", "/logo.svg"):
+                self.assertTrue(call(asset))
+            with self.assertRaises(urllib.error.HTTPError) as c:
+                call("/../server.py")
+            self.assertEqual(c.exception.code, 404); c.exception.close()
             for headers, path, data in (({}, "/api/survey", b"{}"), ({"Host": "evil.test"}, "/", None)):
                 with self.assertRaises(urllib.error.HTTPError) as c:
                     call(path, data, headers)

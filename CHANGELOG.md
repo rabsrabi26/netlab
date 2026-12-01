@@ -4,6 +4,16 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- NetLab logo, icons and a sidebar grouped into wired, wireless and research data.
+- Overview page with a map of discovered devices and the latest results.
+- Charts for latency, DNS, speed, Wi-Fi spectrum, channel interference, traffic and protocols.
+- Device and interface cards, drag-and-drop file upload, light and dark themes, phone layout.
+
+### Changed
+- The heatmap uses one blue scale (darker is stronger) instead of red to green.
+- Dashboard split into HTML, CSS and JavaScript files, served with a Content-Security-Policy.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added
