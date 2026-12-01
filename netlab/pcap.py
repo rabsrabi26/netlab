@@ -1,7 +1,8 @@
-"""pcap / pcapng reader, protocol summary and troubleshooting findings. Live capture on Linux."""
-import io, socket, struct, time
+"""pcap / pcapng reader, protocol summary and findings. Live capture on Linux and Windows."""
+import io, os, socket, struct, time
 from collections import Counter
-from .common import finding
+from .common import run, finding, IS_WINDOWS, IS_ANDROID
+from .wlanframes import WlanStats
 
 def read_packets(f):
     """Yield (timestamp, linktype, bytes) from a pcap or pcapng stream."""
@@ -58,6 +59,9 @@ def _pcapng(f, first):
                         res = 2.0 ** -(v & 127) if v & 128 else 10.0 ** -v
                     i += 4 + (n + 3 & ~3)
                 ifaces.append((link, res))
+            elif kind == 3 and len(body) >= 4 and ifaces:  # simple packet block has no timestamp
+                n = struct.unpack(e + "I", body[:4])[0]
+                yield 0.0, ifaces[0][0], body[4:4 + n]
             elif kind == 6 and len(body) >= 20:
                 iid, hi, lo, cap, _ = struct.unpack(e + "IIIII", body[:20])
                 if iid < len(ifaces):
@@ -75,6 +79,7 @@ class Analyzer:
         self.arp, self.dhcp_servers, self.tcp_next = {}, set(), {}
         self.syn, self.synack = set(), set()
         self.events = Counter()
+        self.wlan = WlanStats()
 
     def add(self, ts, link, d):
         self.count += 1
@@ -93,6 +98,11 @@ class Analyzer:
             while etype in (0x8100, 0x88A8):
                 self.protocols["VLAN tag"] += 1
                 etype, off = struct.unpack("!H", d[off + 2:off + 4])[0], off + 4
+        elif link in (105, 127):
+            self.protocols[self.wlan.add(d, radiotap=link == 127)] += 1
+            return
+        elif link in (0, 108):  # loopback capture: 4-byte address family
+            etype, off = (0x86DD if d[4] >> 4 == 6 else 0x0800), 4
         elif link == 113: etype, off = struct.unpack("!H", d[14:16])[0], 16
         elif link == 276: etype, off = struct.unpack("!H", d[0:2])[0], 20
         elif link in (101, 228, 229, 12):
@@ -190,7 +200,7 @@ class Analyzer:
                                 (1900, "SSDP")) if port in ports), "UDP other")] += 1
 
     def findings(self):
-        e, out = self.events, []
+        e, out = self.events, self.wlan.findings()
         if e["tcp_data"]:
             pct = round(100 * e["retrans"] / e["tcp_data"], 2)
             if pct > 1:
@@ -227,7 +237,8 @@ class Analyzer:
         dur = max(self.last - self.first, 0)
         summary = {"packets": self.count, "bytes": self.bytes, "duration_s": round(dur, 3),
                    "avg_mbps": round(self.bytes * 8 / dur / 1e6, 6) if dur >= 1 else None}
-        return {"summary": summary, "findings": self.findings(),
+        extra = self.wlan.tables() if self.wlan.frames else {}
+        return {**extra, "summary": summary, "findings": self.findings(),
                 "rows": [{"protocol": k, "packets": v} for k, v in self.protocols.most_common()],
                 "talkers": [{"source": k, "bytes": v} for k, v in self.talkers.most_common(10)],
                 "flows": [{"flow": k, "bytes": v} for k, v in self.flows.most_common(15)],
@@ -239,19 +250,64 @@ def analyse_bytes(data):
         a.add(*pkt)
     return a.result()
 
-def capture(interface, seconds=10, save_to=None, max_packets=200000):
-    """Live capture (Linux, root only). Optionally saves a pcap readable by Wireshark."""
+def can_capture():
+    """(possible, explanation) for live capture on this system."""
+    if IS_ANDROID:
+        return False, ("Android does not let ordinary apps capture packets. Record with the free PCAPdroid app, "
+                       "then open the file in Packets.")
+    if IS_WINDOWS:
+        import ctypes
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            return False, ("Close NetLab, then right-click start-windows.bat and choose 'Run as administrator' "
+                           "(or run it from an administrator terminal).")
+        return True, "Uses the pktmon tool built into Windows. The interface box is ignored."
     if not hasattr(socket, "AF_PACKET"):
-        raise ValueError("Live capture works on Linux only. Capture a file instead (see README).")
-    seconds = max(1, min(int(seconds), 60))
+        return False, "Live capture is not available on this system. Capture with Wireshark or tcpdump instead."
+    if os.geteuid() != 0:
+        return False, "Live capture needs root: sudo python3 run.py"
+    return True, "Captures from the chosen interface, or all of them."
+
+def capture_windows(seconds, save_to):
+    base = os.path.splitext(save_to)[0]
+    etl, out_file = base + ".etl", base + ".pcapng"
+    code, out = run(["pktmon", "start", "--capture", "--comp", "nics", "--pkt-size", "0", "--file-name", etl], 30)
+    if code != 0:
+        raise ValueError("pktmon could not start: " + " ".join(out.split())[:300] +
+                         " If a capture is already running, stop it with: pktmon stop")
     try:
-        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+        time.sleep(seconds)
+    finally:
+        run(["pktmon", "stop"], 60)
+    code, out = run(["pktmon", "etl2pcap", etl, "--out", out_file], 120)
+    if code != 0 or not os.path.exists(out_file):
+        raise ValueError("pktmon could not convert the capture: " + " ".join(out.split())[:300])
+    try:
+        os.remove(etl)
     except OSError:
-        raise ValueError("Permission denied. Live capture needs root: sudo python3 run.py")
+        pass
+    a = Analyzer()
+    with open(out_file, "rb") as f:
+        for pkt in read_packets(f):
+            a.add(*pkt)
+    return a.result(), out_file
+
+def capture(interface, seconds=10, save_to=None, max_packets=200000):
+    """Live capture. Returns (result, saved file or None)."""
+    possible, why = can_capture()
+    if not possible:
+        raise ValueError(why)
+    seconds = max(1, min(int(seconds), 60))
+    if IS_WINDOWS:
+        return capture_windows(seconds, save_to)
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
     a, out = Analyzer(), None
     try:
         if interface:
-            s.bind((interface, 0))
+            try:
+                s.bind((interface, 0))
+            except OSError:
+                names = ", ".join(n for _, n in socket.if_nameindex())
+                raise ValueError(f"No interface called {interface}. Available: {names}")
         s.settimeout(0.5)
         if save_to:
             out = open(save_to, "wb")
@@ -274,4 +330,4 @@ def capture(interface, seconds=10, save_to=None, max_packets=200000):
         s.close()
         if out:
             out.close()
-    return a.result()
+    return a.result(), save_to

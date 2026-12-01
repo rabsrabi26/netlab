@@ -1,0 +1,51 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t . -v
+      - name: Real system checks
+        run: python tests/smoke.py
+      - name: Internet speed test (depends on a third-party service)
+        continue-on-error: true
+        run: python tests/smoke.py --internet
+  snmp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a real SNMP agent
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq snmpd
+          sudo systemctl stop snmpd
+          cat > /tmp/snmpd.conf <<'CONF'
+          agentAddress udp:127.0.0.1:1161
+          rocommunity public 127.0.0.1
+          createUser shauser SHA "authpass123" AES "privpass123"
+          rouser shauser priv
+          createUser md5user MD5 "authpass123"
+          rouser md5user auth
+          createUser longuser SHA-256 "authpass123" AES "privpass123"
+          rouser longuser priv
+          CONF
+          sudo snmpd -C -c /tmp/snmpd.conf -Lf /tmp/snmpd.log
+          sleep 3
+      - name: Poll it with NetLab
+        run: python3 tests/smoke.py --snmp 1161
+      - name: Agent log
+        if: failure()
+        run: sudo cat /tmp/snmpd.log

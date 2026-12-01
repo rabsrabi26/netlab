@@ -85,7 +85,8 @@ class Tests(unittest.TestCase):
                           ("Reply from x: bytes=32 time<1ms TTL=128", 1.0),
                           ("Reply from x: bytes=32 time=23ms TTL=57", 23.0),
                           ("Reply from x: Destination host unreachable.", None)):
-            with mock.patch.object(perf, "run", return_value=(0, out)):
+            with mock.patch.object(perf, "run", return_value=(0, out)), \
+                 mock.patch.object(perf.shutil, "which", return_value="ping"):
                 self.assertEqual(perf.latency("x", 1)["rows"][0]["ms"], want)
 
     def test_snmp_poll_against_fake_agent(self):

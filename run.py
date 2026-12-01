@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NetLab: free network analyzer.   python run.py            (dashboard)
                                     python run.py --throughput-server"""
-import argparse, os, sys, webbrowser
+import argparse, os, shutil, subprocess, sys, webbrowser
 if sys.version_info < (3, 9):
     sys.exit("NetLab needs Python 3.9 or newer.")
 from netlab import __version__, perf, server
@@ -18,11 +18,18 @@ try:
         print("Throughput server on TCP 5301. Use only on a trusted network. Ctrl+C to stop.")
         perf.serve_throughput()
     else:
-        srv = server.make_server(args.port, args.db)
+        try:
+            srv = server.make_server(args.port, args.db)
+        except OSError as e:
+            sys.exit(f"Cannot use port {args.port} ({e}).\nNetLab may already be running: close that window first, "
+                     f"or start with:  python run.py --port {args.port + 1}")
         url = f"http://127.0.0.1:{args.port}"
         print(f"NetLab is running at {url}  (Ctrl+C to stop)")
         if not args.no_browser:
-            webbrowser.open(url)
+            if shutil.which("termux-open-url"):
+                subprocess.Popen(["termux-open-url", url])
+            else:
+                webbrowser.open(url)
         srv.serve_forever()
 except KeyboardInterrupt:
     pass

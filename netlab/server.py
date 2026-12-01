@@ -1,36 +1,56 @@
 import json, os, sys, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
-from . import __version__, discovery, perf, wifi, snmp, pcap
+from . import __version__, common, discovery, perf, wifi, snmp, pcap, mobile, doctor
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(__file__), "web")
 # Only these files are served; request paths are never turned into file paths.
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript"), "/logo.svg": ("logo.svg", "image/svg+xml")}
+          "/app.js": ("app.js", "text/javascript"), "/logo.svg": ("logo.svg", "image/svg+xml"),
+          "/manifest.json": ("manifest.json", "application/manifest+json")}
+NOT_SAVED = {"doctor", "receiver", "coverage_sample"}
 CSP = "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 MAX_UPLOAD = 100 * 1024 * 1024
 
-def actions(store, captures):
+def actions(store, data_dir, receiver):
+    captures = os.path.join(data_dir, "captures")
     def live(p):
         os.makedirs(captures, exist_ok=True)
         name = os.path.join(captures, f"capture-{os.urandom(4).hex()}.pcap")
-        r = pcap.capture(p.get("interface", ""), p.get("seconds", 10), name)
-        r["saved_to"] = name
+        r, r["saved_to"] = pcap.capture(p.get("interface", ""), p.get("seconds", 10), name)
         return r
+    def receive(p):
+        command = p.get("command", "status")
+        if command == "start":
+            receiver.start()
+        elif command == "stop":
+            receiver.stop()
+        return {"running": receiver.running(), "port": receiver.port, "ip": discovery.local_subnet()["ip"]}
     return {
         "discovery": lambda p: discovery.scan(p["subnet"], store.known_devices(), p.get("ports", True)),
         "latency": lambda p: perf.latency(p["host"], p.get("count", 20), p.get("method", "ping"), p.get("port", 443)),
         "dns": lambda p: perf.dns_test(p["host"]),
+        "traceroute": lambda p: perf.traceroute(p["host"], p.get("max_hops", 30)),
         "throughput": lambda p: perf.throughput(p["host"], p.get("port", 5301), p.get("seconds", 5)),
+        "internet": lambda p: {**perf.internet_speed(p.get("limit_mb", 25), p.get("seconds", 8)),
+                               **(mobile.network_info() if common.IS_ANDROID else {})},
+        "receiver": receive,
         "wifi": lambda p: wifi.scan(),
-        "snmp": lambda p: snmp.poll(p["host"], p["community"], p.get("seconds", 10)),
+        "snmp": lambda p: snmp.poll(p["host"], p.get("community", ""), p.get("seconds", 10), 161, p.get("version", "2c"),
+                                    p.get("user", ""), p.get("auth_password", ""), p.get("priv_password", ""),
+                                    p.get("auth_protocol", "SHA")),
         "capture": live,
+        "cellular": lambda p: mobile.signal(),
+        "coverage_sample": lambda p: mobile.coverage_sample(p.get("provider", "gps")),
+        "usage": lambda p: mobile.usage(p.get("seconds", 10), store.latest("usage")),
+        "doctor": lambda p: doctor.checks(data_dir),
     }
 
 def make_server(port, db_path):
     store = Store(db_path)
-    acts = actions(store, os.path.join(os.path.dirname(os.path.abspath(db_path)), "captures"))
+    receiver = perf.Receiver()
+    acts = actions(store, os.path.dirname(os.path.abspath(db_path)), receiver)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
@@ -40,7 +60,7 @@ def make_server(port, db_path):
                 body = (body if isinstance(body, str) else json.dumps(body)).encode()
             self.send_response(code)
             for k, v in (("Content-Type", ctype), ("Content-Length", str(len(body))),
-                         ("X-Content-Type-Options", "nosniff"), *extra):
+                         ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store"), *extra):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
@@ -62,7 +82,9 @@ def make_server(port, db_path):
                 with open(os.path.join(WEB, name), "rb") as f:
                     self.send(200, f.read(), ctype + "; charset=utf-8", [("Content-Security-Policy", CSP)])
             elif u.path == "/api/info":
-                self.send(200, {**discovery.local_subnet(), "version": __version__})
+                possible, why = pcap.can_capture()
+                self.send(200, {**discovery.local_subnet(), "version": __version__, "platform": common.PLATFORM,
+                                "capture": possible, "capture_note": why})
             elif u.path == "/api/history":
                 self.send(200, store.list())
             elif u.path == "/api/run" and q.get("id", "").isdigit():
@@ -89,7 +111,7 @@ def make_server(port, db_path):
                 body = self.rfile.read(n)
                 if kind == "pcap":
                     result, label = pcap.analyse_bytes(body), q.get("label", "")
-                elif kind == "survey":
+                elif kind in ("survey", "coverage"):
                     p = json.loads(body)
                     result, label = {"rows": p["rows"]}, p.get("label", "")
                 elif kind in acts:
@@ -97,7 +119,8 @@ def make_server(port, db_path):
                     result, label = acts[kind](p), p.get("label", "")
                 else:
                     return self.send(404, {"error": "Unknown action."})
-                result["run_id"] = store.save(kind, str(label)[:100], result)
+                if kind not in NOT_SAVED:
+                    result["run_id"] = store.save(kind, str(label)[:100], result)
                 self.send(200, result)
             except (ValueError, KeyError, TypeError, OSError) as e:
                 self.send(400, {"error": f"Missing field {e}" if isinstance(e, KeyError) else str(e)})
@@ -105,4 +128,8 @@ def make_server(port, db_path):
                 traceback.print_exc(file=sys.stderr)
                 self.send(500, {"error": "Internal error. See the terminal."})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    class Server(ThreadingHTTPServer):
+        # On Windows, address reuse would let a second (or old) NetLab share the port unnoticed.
+        allow_reuse_address = not common.IS_WINDOWS
+
+    return Server(("127.0.0.1", port), Handler)
