@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.db
+captures/
+*.pcap
+*.pcapng
+*.etl
+*.csv

@@ -1,0 +1,122 @@
+import csv, ipaddress, os, re, shutil, socket
+from concurrent.futures import ThreadPoolExecutor
+from .common import run, finding, IS_WINDOWS
+
+PORTS = {21: "ftp", 22: "ssh", 23: "telnet", 53: "dns", 80: "http", 139: "netbios",
+         443: "https", 445: "smb", 515: "lpd", 554: "rtsp", 631: "ipp", 3389: "rdp",
+         8080: "http-alt", 8291: "winbox", 9100: "printer"}
+OUI_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "oui.csv")
+
+def local_subnet():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # sends nothing; picks the outgoing interface
+        ip = s.getsockname()[0]
+    except OSError:
+        return {"ip": None, "subnet": "192.168.1.0/24"}
+    finally:
+        s.close()
+    return {"ip": ip, "subnet": str(ipaddress.ip_network(ip + "/24", strict=False))}
+
+def ping_once(ip):
+    cmd = ["ping", "-n", "1", "-w", "800", ip] if IS_WINDOWS else ["ping", "-c", "1", "-W", "1", ip]
+    code, out = run(cmd, 5)
+    # Windows can exit 0 for "unreachable", so require a TTL in the reply.
+    return code == 0 and "ttl=" in out.lower()
+
+def parse_arp(text):
+    table = {}
+    for line in text.splitlines():
+        ip = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", line)
+        mac = re.search(r"\b([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})\b", line)
+        if ip and mac:
+            m = mac.group(1).lower().replace("-", ":")
+            if m not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
+                table[ip.group(1)] = m
+    return table
+
+def arp_table():
+    if IS_WINDOWS:
+        return parse_arp(run(["arp", "-a"])[1])
+    try:
+        with open("/proc/net/arp") as f:
+            return parse_arp(f.read())
+    except OSError:
+        return parse_arp(run(["ip", "neigh"])[1])
+
+def load_oui(path=OUI_FILE):
+    """Optional vendor list: the IEEE 'oui.csv' file placed next to run.py."""
+    try:
+        with open(path, newline="", encoding="utf-8", errors="replace") as f:
+            return {r["Assignment"].lower(): r["Organization Name"] for r in csv.DictReader(f)}
+    except (OSError, KeyError):
+        return {}
+
+def vendor(mac, oui):
+    if not mac:
+        return ""
+    if int(mac[:2], 16) & 2:
+        return "Private/randomized MAC"
+    return oui.get(mac.replace(":", "")[:6], "")
+
+def port_open(ip, port, timeout=0.5):
+    try:
+        with socket.create_connection((ip, port), timeout):
+            return True
+    except OSError:
+        return False
+
+def scan(subnet, known=(), scan_ports=True):
+    net = ipaddress.ip_network(subnet.strip(), strict=False)
+    if net.version != 4 or not (net.is_private or net.is_loopback):
+        raise ValueError("Only private IPv4 networks can be scanned.")
+    if net.num_addresses > 1024:
+        raise ValueError("Subnet too large. Use /22 or smaller.")
+    hosts = [str(h) for h in net.hosts()]
+    with ThreadPoolExecutor(64) as pool:
+        alive = {h for h, ok in zip(hosts, pool.map(ping_once, hosts)) if ok}
+    arp = arp_table()
+    found = sorted(alive | {i for i in arp if i in set(hosts)}, key=ipaddress.ip_address)
+    oui = load_oui()
+
+    def describe(ip):
+        try:
+            name = socket.gethostbyaddr(ip)[0]
+        except OSError:
+            name = ""
+        ports = [p for p in PORTS if port_open(ip, p)] if scan_ports else []
+        mac = arp.get(ip, "")
+        return {"ip": ip, "mac": mac, "vendor": vendor(mac, oui), "name": name,
+                "ping": "yes" if ip in alive else "no (ARP only)",
+                "open_ports": ", ".join(f"{p}/{PORTS[p]}" for p in ports)}
+
+    with ThreadPoolExecutor(16) as pool:
+        rows = list(pool.map(describe, found))
+    findings = analyse(rows, set(known))
+    if not shutil.which("ping"):
+        findings.insert(0, finding("bad", "The ping command is not installed, so results are incomplete."))
+    return {"subnet": str(net), "rows": rows, "findings": findings}
+
+def analyse(rows, known):
+    out = [finding("info", f"{len(rows)} device(s) found.")]
+    if known:
+        new = [r for r in rows if (r["mac"] or r["ip"]) not in known]
+        for r in new:
+            out.append(finding("warn", f"New since earlier scans: {r['ip']} {r['mac']}".strip()))
+        if not new:
+            out.append(finding("good", "No new devices compared with earlier scans."))
+    for r in rows:
+        if "23/telnet" in r["open_ports"]:
+            out.append(finding("bad", f"{r['ip']} has Telnet open (unencrypted login). Use SSH."))
+        if "21/ftp" in r["open_ports"]:
+            out.append(finding("warn", f"{r['ip']} has FTP open (unencrypted)."))
+    macs = {}
+    for r in rows:
+        if r["mac"]:
+            macs.setdefault(r["mac"], []).append(r["ip"])
+    for mac, ips in macs.items():
+        if len(ips) > 1:
+            out.append(finding("warn", f"MAC {mac} answers for {', '.join(ips)}. Could be a router, proxy ARP or ARP spoofing."))
+    if rows and not any(r["mac"] for r in rows):
+        out.append(finding("info", "No MAC addresses available (normal on Android, or for a remote subnet)."))
+    return out

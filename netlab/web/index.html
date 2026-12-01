@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NetLab</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#17212b;--mut:#5d6b78;--line:#d9e0e6;--acc:#0b6bcb;--good:#1a7f45;--warn:#9a6200;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#10161c;--card:#19222b;--ink:#e6edf3;--mut:#9aa8b5;--line:#2c3945;--acc:#5aa9f0;--good:#5fcf8c;--warn:#e5b454;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header,main{max-width:1100px;margin:auto;padding:12px 16px}h1{margin:0;font-size:22px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 11px;max-width:100%}
+button{cursor:pointer}button.go,nav button.on{background:var(--acc);border-color:var(--acc);color:var(--card)}button:disabled{opacity:.5}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.form{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.form label{display:flex;flex-direction:column;font-size:13px;color:var(--mut)}
+.hint{color:var(--mut);font-size:13px;margin:8px 0 0}
+.f{border-left:4px solid var(--acc);padding:3px 10px;margin:5px 0}.f.good{border-color:var(--good)}.f.warn{border-color:var(--warn)}.f.bad{border-color:var(--bad)}
+.f b{text-transform:uppercase;font-size:11px;margin-right:8px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:5px 9px;text-align:left;white-space:nowrap}th{color:var(--mut)}
+canvas{max-width:100%}h3{margin:4px 0 8px;font-size:15px}section{display:none}section.on{display:block}
+</style></head><body>
+<header><h1>NetLab</h1><div class="hint">Scan and test only networks you own or have written permission to assess.</div><nav id="nav"></nav></header>
+<main><div id="tabs"></div><div id="status" class="hint" role="status"></div><div id="out"></div></main>
+<script>
+const $=s=>document.querySelector(s);
+// All network-supplied text goes through textContent, never innerHTML.
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+const TABS={
+ discovery:{title:"Devices",fields:[["subnet","Subnet","192.168.1.0/24"],["ports","Check common ports",["yes","no"]]],hint:"Pings every address, reads the ARP table and flags devices not seen in earlier scans."},
+ latency:{title:"Latency",fields:[["host","Host","1.1.1.1"],["count","Probes","20"],["method","Method",["ping","tcp"]],["port","TCP port","443"]],hint:"Loss, jitter, median and p95. Use TCP if ICMP is blocked."},
+ dns:{title:"DNS",fields:[["host","Name","example.com"]],hint:"Times lookups through your system resolver."},
+ throughput:{title:"Speed",fields:[["host","Server IP",""],["port","Port","5301"],["seconds","Seconds per direction","5"]],hint:"First run 'python run.py --throughput-server' on the other device."},
+ wifi:{title:"Wi-Fi",fields:[],hint:"Lists access points and scores channels."},
+ survey:{title:"Heatmap",custom:true},
+ pcap:{title:"Packets",custom:true},
+ capture:{title:"Live capture",fields:[["interface","Interface (blank = all)",""],["seconds","Seconds","10"]],hint:"Linux with root only."},
+ snmp:{title:"SNMP",fields:[["host","Device IP",""],["community","Community (v2c)","","password"],["seconds","Interval seconds","10"]],hint:"Read-only. SNMP v2c sends the community in clear text. It is not saved in results."},
+ history:{title:"History",custom:true}};
+let busy=false;
+async function api(path,opts){const r=await fetch(path,opts);const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
+const post=(path,body,raw)=>api(path,{method:"POST",headers:{"X-NetLab":"1"},body:raw?body:JSON.stringify(body)});
+async function task(button,msg,fn){if(busy)return;busy=true;button.disabled=true;$("#status").textContent=msg;
+ try{await fn();$("#status").textContent=""}catch(e){$("#status").textContent="Error: "+e.message}finally{busy=false;button.disabled=false}}
+function table(rows,title){if(!rows||!rows.length)return"";const keys=Object.keys(rows[0]);
+ return el("div",{className:"card"},el("h3",{textContent:title}),el("div",{className:"scroll"},el("table",{},
+  el("tr",{},...keys.map(k=>el("th",{textContent:k}))),...rows.map(r=>el("tr",{},...keys.map(k=>el("td",{textContent:r[k]??"—"})))))))}
+function chart(values,title,labels){const c=el("canvas",{width:1000,height:220});const g=c.getContext("2d"),css=getComputedStyle(document.body);
+ const max=Math.max(...values.map(v=>v||0),1e-9),w=950/values.length;g.font="14px sans-serif";
+ values.forEach((v,i)=>{const x=40+i*w;if(v==null){g.fillStyle=css.getPropertyValue("--bad");g.fillText("×",x,190)}else{g.fillStyle=css.getPropertyValue("--acc");const h=165*v/max;g.fillRect(x,195-h,Math.max(w*.8,1),h)}
+  if(labels){g.fillStyle=css.getPropertyValue("--mut");g.fillText(labels[i],x,212)}});
+ g.fillStyle=css.getPropertyValue("--mut");g.fillText("max "+(+max.toFixed(2)),40,16);
+ return el("div",{className:"card"},el("h3",{textContent:title}),c)}
+function show(kind,d){const o=$("#out");o.replaceChildren();
+ if(d.findings)o.append(el("div",{className:"card"},el("h3",{textContent:"Findings"}),...d.findings.map(f=>el("div",{className:"f "+f.level},el("b",{textContent:f.level}),f.text))));
+ if(d.summary)o.append(table([d.summary],"Summary"));if(d.device)o.append(table([d.device],"Device"));
+ if(d.saved_to)o.append(el("div",{className:"card",textContent:"Capture saved to "+d.saved_to}));
+ if(kind=="latency")o.append(chart(d.rows.map(r=>r.ms),"Latency per probe, ms (× = lost)"));
+ for(const[band,s]of Object.entries(d.channels||{}))o.append(chart(s.map(c=>10*Math.log10(1+c.score)),band+" GHz relative interference by channel (lower is better)",s.map(c=>c.channel)));
+ if(d.timeline)o.append(chart(d.timeline.map(t=>t.bytes*8/1e6),"Traffic, Mbit per second (seconds with packets)"));
+ o.append(table(d.rows,kind=="pcap"||kind=="capture"?"Protocols":"Results"),table(d.talkers,"Top senders"),table(d.flows,"Top flows"))}
+function formTab(kind,t){const inputs={};const box=el("div",{className:"form"});
+ for(const[key,label,def,type]of[...t.fields,["label","Label for research log",""]]){
+  const i=Array.isArray(def)?el("select",{},...def.map(v=>el("option",{textContent:v}))):el("input",{value:def,type:type||"text"});
+  inputs[key]=i;box.append(el("label",{},label,i))}
+ const b=el("button",{className:"go",textContent:"Run"});
+ b.onclick=()=>task(b,"Running… this can take up to a few minutes.",async()=>{$("#out").replaceChildren();
+  const p=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value]));if("ports"in p)p.ports=p.ports=="yes";show(kind,await post("/api/"+kind,p))});
+ box.append(b);return el("div",{className:"card"},box,el("p",{className:"hint",textContent:t.hint}))}
+function pcapTab(){const f=el("input",{type:"file",accept:".pcap,.pcapng,.cap"}),b=el("button",{className:"go",textContent:"Analyze"});
+ b.onclick=()=>task(b,"Analyzing…",async()=>{const file=f.files[0];if(!file)throw Error("Choose a file first.");show("pcap",await post("/api/pcap?label="+encodeURIComponent(file.name),file,true))});
+ return el("div",{className:"card"},el("div",{className:"form"},f,b),el("p",{className:"hint",textContent:"Open a .pcap or .pcapng from Wireshark, tcpdump, Windows pktmon or PCAPdroid (up to 100 MB)."}))}
+function surveyTab(){let img=null,points=[];
+ const file=el("input",{type:"file",accept:"image/*"}),ssid=el("input",{placeholder:"exact Wi-Fi name"}),manual=el("input",{placeholder:"blank = scan",type:"number"}),label=el("input",{placeholder:"e.g. Floor 2"});
+ const c=el("canvas",{width:900,height:550}),save=el("button",{textContent:"Save survey"}),undo=el("button",{textContent:"Undo point"});
+ const color=v=>`hsl(${Math.max(0,Math.min(1,(v+85)/40))*120},85%,45%)`; // red -85 dBm, green -45 dBm
+ function draw(){const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);if(img)g.drawImage(img,0,0,c.width,c.height);
+  if(points.length){g.globalAlpha=.4;for(let x=0;x<c.width;x+=10)for(let y=0;y<c.height;y+=10){let s=0,w=0,near=1e9;
+   for(const p of points){const d=(p.x*c.width-x-5)**2+(p.y*c.height-y-5)**2;near=Math.min(near,d);const k=1/(d+1);s+=k*p.dbm;w+=k}
+   if(near<150**2){g.fillStyle=color(s/w);g.fillRect(x,y,10,10)}}g.globalAlpha=1}
+  g.font="bold 13px sans-serif";for(const p of points){const x=p.x*c.width,y=p.y*c.height;g.fillStyle="#000";g.beginPath();g.arc(x,y,4,0,7);g.fill();g.fillText(p.dbm+" dBm",x+7,y+4)}}
+ file.onchange=()=>{if(!file.files[0])return;const i=new Image();i.onload=()=>{img=i;points=[];c.height=Math.round(c.width*i.height/i.width);draw()};i.src=URL.createObjectURL(file.files[0])};
+ c.onclick=e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+  task(save,"Measuring… stay still.",async()=>{let dbm=manual.value===""?null:Number(manual.value),bssid="";
+   if(dbm===null){if(!ssid.value)throw Error("Enter the Wi-Fi name, or type a dBm value.");
+    const d=await post("/api/wifi",{label:"survey sample"});const hit=d.rows.find(a=>a.ssid===ssid.value);if(!hit)throw Error("That network was not seen here.");dbm=hit.signal_dbm;bssid=hit.bssid}
+   points.push({x:+x.toFixed(4),y:+y.toFixed(4),dbm,ssid:ssid.value,bssid});draw()})};
+ undo.onclick=()=>{points.pop();draw()};
+ save.onclick=()=>task(save,"Saving…",async()=>{if(!points.length)throw Error("No points yet.");await post("/api/survey",{label:label.value,rows:points});alert("Saved. Export it from History.")});
+ draw();
+ return el("div",{className:"card"},el("div",{className:"form"},el("label",{},"Floor plan image",file),el("label",{},"Wi-Fi name (SSID)",ssid),el("label",{},"Manual dBm",manual),el("label",{},"Label",label),undo,save),
+  el("p",{className:"hint",textContent:"Stand at a spot, then tap that spot on the plan. Green is about -45 dBm or better, red -85 or worse. Colours between points are estimates."}),c)}
+function historyTab(){const list=el("div");
+ api("/api/history").then(rows=>{const kinds=[...new Set(rows.map(r=>r.kind))];
+  list.replaceChildren(el("div",{className:"form"},...kinds.map(k=>el("a",{href:"/api/export?kind="+k,textContent:"Export "+k+" CSV"}))),
+   el("div",{className:"scroll"},el("table",{},...rows.map(r=>{const b=el("button",{textContent:"Open"});b.onclick=()=>task(b,"Loading…",async()=>show(r.kind,(await api("/api/run?id="+r.id)).data));
+    return el("tr",{},el("td",{textContent:r.ts}),el("td",{textContent:r.kind}),el("td",{textContent:r.label}),el("td",{},b))}))))}).catch(e=>$("#status").textContent=e.message);
+ return el("div",{className:"card"},list)}
+for(const[kind,t]of Object.entries(TABS)){const b=el("button",{textContent:t.title,id:"b-"+kind});
+ const s=el("section",{id:"s-"+kind});if(!t.custom)s.append(formTab(kind,t));if(kind=="pcap")s.append(pcapTab());if(kind=="survey")s.append(surveyTab());
+ b.onclick=()=>{document.querySelectorAll("section,nav button").forEach(e=>e.classList.remove("on"));b.classList.add("on");s.classList.add("on");$("#out").replaceChildren();$("#status").textContent="";
+  if(kind=="history")s.replaceChildren(historyTab())};
+ $("#nav").append(b);$("#tabs").append(s)}
+$("#b-discovery").click();
+api("/api/info").then(i=>$("#s-discovery input").value=i.subnet).catch(()=>{});
+</script></body></html>
