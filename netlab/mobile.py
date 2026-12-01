@@ -124,7 +124,7 @@ def usage(seconds=10, previous=None):
     seconds = max(2, min(int(seconds), 60))
     first, t = counters(), time.monotonic()
     time.sleep(seconds)
-    second, dt = counters(), time.monotonic() - t
+    second, dt = counters(), max(time.monotonic() - t, 0.001)  # coarse Windows clocks
     before = {r["interface"]: r for r in (previous or {}).get("rows", [])}
     rows = []
     for name, (rx, tx) in second.items():
