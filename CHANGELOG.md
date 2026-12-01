@@ -4,6 +4,8 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Added
 - NetLab logo, icons and a sidebar grouped into wired, wireless and research data.
 - Overview page with a map of discovered devices and the latest results.
@@ -13,6 +15,7 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 ### Changed
 - The heatmap uses one blue scale (darker is stronger) instead of red to green.
 - Dashboard split into HTML, CSS and JavaScript files, served with a Content-Security-Policy.
+- The average rate of a capture keeps more decimal places.
 
 ## [0.1.0] - 2026-12-01
 
