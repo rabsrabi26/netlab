@@ -1,7 +1,7 @@
 import ipaddress, json, os, sys, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
-from . import __version__, common, discovery, perf, wifi, snmp, pcap, mobile, doctor
+from . import __version__, common, discovery, perf, wifi, snmp, pcap, mobile, doctor, capabilities
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(__file__), "web")
@@ -114,6 +114,8 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
                 possible, why = pcap.can_capture()
                 self.send(200, {**discovery.local_subnet(), "version": __version__, "platform": common.PLATFORM,
                                 "capture": possible, "capture_note": why})
+            elif u.path == "/api/capabilities":
+                self.send(200, capabilities.detect())
             elif u.path == "/api/history":
                 self.send(200, store.list())
             elif u.path == "/api/run" and q.get("id", "").isdigit():

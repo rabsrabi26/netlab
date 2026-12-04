@@ -1,6 +1,6 @@
 import json, os, socket, struct, tempfile, threading, unittest, urllib.request, urllib.error
 from unittest import mock
-from netlab import __version__, discovery, perf, wifi, snmp, pcap, server
+from netlab import __version__, common, discovery, perf, wifi, snmp, pcap, server
 from netlab.store import Store
 
 def eth_ip(proto, payload, src="10.0.0.1", dst="10.0.0.2"):
@@ -122,6 +122,22 @@ class Tests(unittest.TestCase):
             self.assertIn(b"NetLab", call("/"))
             for asset in ("/style.css", "/app.js", "/logo.svg"):
                 self.assertTrue(call(asset))
+            capability_data = json.loads(call("/api/capabilities"))
+            self.assertEqual(capability_data["platform"], common.PLATFORM)
+            self.assertEqual(len(capability_data["capabilities"]), 13)
+
+            capability_ids = [
+                item["id"] for item in capability_data["capabilities"]
+            ]
+            self.assertEqual(len(capability_ids), len(set(capability_ids)))
+
+            valid_statuses = {
+                "available", "permission_required", "limited",
+                "unsupported", "unavailable"
+            }
+            for item in capability_data["capabilities"]:
+                self.assertIn(item["status"], valid_statuses)
+                self.assertEqual(item["available"], item["status"] == "available")
             with self.assertRaises(urllib.error.HTTPError) as c:
                 call("/../server.py")
             self.assertEqual(c.exception.code, 404); c.exception.close()
