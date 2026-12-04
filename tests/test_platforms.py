@@ -182,6 +182,45 @@ class Platforms(unittest.TestCase):
         with socket.create_server(("127.0.0.1", r.port)):
             pass
 
+    def test_receiver_rejects_clients_outside_allowed_subnet(self):
+        stop = threading.Event()
+        ready = threading.Event()
+        ports = []
+        errors = []
+
+        def run_server():
+            try:
+                perf.serve_throughput(
+                    port=0,
+                    host="127.0.0.1",
+                    ready=lambda p: (ports.append(p), ready.set()),
+                    stop=stop,
+                    allowed_network="192.0.2.0/24"
+                )
+            except (OSError, TypeError) as exc:
+                errors.append(exc)
+                ready.set()
+
+        thread = threading.Thread(target=run_server, daemon=True)
+        thread.start()
+        client = None
+
+        try:
+            self.assertTrue(ready.wait(3))
+            self.assertFalse(errors, errors)
+
+            client = socket.create_connection(
+                ("127.0.0.1", ports[0]), timeout=2
+            )
+            client.settimeout(2)
+
+            self.assertEqual(client.recv(1), b"")
+        finally:
+            if client:
+                client.close()
+            stop.set()
+            thread.join(3)
+
     def test_drain_byte_limit(self):
         sender, receiver = socket.socketpair()
         try:
@@ -311,48 +350,37 @@ class Mobile(unittest.TestCase):
         self.assertEqual(r["rows"][0]["MB_since_last_run"], 2.0)
 
 class Server(unittest.TestCase):
-    def test_receiver_action_binds_detected_ip_and_rejects_unknown(self):
+    def test_receiver_action_preserves_configured_bind_host(self):
         with tempfile.TemporaryDirectory() as d:
-            receiver = perf.Receiver(port=0, lifetime=60)
+            receiver = perf.Receiver(
+                port=0, lifetime=60, host="127.0.0.1"
+            )
             try:
                 acts = server.actions(
                     server.Store(os.path.join(d, "receiver.db")),
                     d,
                     receiver
                 )
-                self.assertIn("discovery", acts)
-                self.assertIn("receiver", acts)
 
                 detected = {
-                    "ip": "127.0.0.1",
-                    "subnet": "127.0.0.0/8",
+                    "ip": "192.168.68.105",
+                    "subnet": "192.168.68.0/24",
                     "subnet_note": ""
                 }
+
                 with mock.patch.object(
-                    server.discovery, "local_subnet", return_value=detected
+                    server.discovery, "local_subnet",
+                    return_value=detected
                 ):
                     started = acts["receiver"]({"command": "start"})
+
                     self.assertTrue(started["running"])
-                    self.assertEqual(started["ip"], "127.0.0.1")
                     self.assertEqual(receiver.host, "127.0.0.1")
+                    self.assertEqual(started["ip"], "127.0.0.1")
                     self.assertGreater(started["port"], 0)
 
                     stopped = acts["receiver"]({"command": "stop"})
                     self.assertFalse(stopped["running"])
-                    self.assertFalse(receiver.running())
-
-                unknown = {
-                    "ip": None,
-                    "subnet": None,
-                    "subnet_note": "Network prefix unavailable."
-                }
-                with mock.patch.object(
-                    server.discovery, "local_subnet", return_value=unknown
-                ):
-                    with self.assertRaisesRegex(
-                        ValueError, "Network prefix unavailable"
-                    ):
-                        acts["receiver"]({"command": "start"})
                     self.assertFalse(receiver.running())
             finally:
                 receiver.stop()

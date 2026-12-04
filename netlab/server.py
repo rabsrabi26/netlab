@@ -25,13 +25,7 @@ def actions(store, data_dir, receiver):
         info = discovery.local_subnet()
 
         if command == "start":
-            ip = info.get("ip")
-            if not ip:
-                raise ValueError(
-                    info.get("subnet_note")
-                    or "Cannot detect this device's LAN IPv4 address."
-                )
-            receiver.start(host=ip)
+            receiver.start()
         elif command == "stop":
             receiver.stop()
 
@@ -69,7 +63,10 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
         if network.version != 4 or address not in network or not network.is_private:
             raise ValueError("LAN mode requires a private IPv4 bind address inside the allowed subnet.")
     store = Store(db_path)
-    receiver = perf.Receiver()
+    receiver = perf.Receiver(
+        host=host,
+        allowed_network=network,
+    )
     acts = actions(store, os.path.dirname(os.path.abspath(db_path)), receiver)
 
     class Handler(BaseHTTPRequestHandler):

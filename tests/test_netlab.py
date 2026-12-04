@@ -1,4 +1,4 @@
-import json, os, socket, struct, tempfile, threading, unittest, urllib.request, urllib.error
+import json, os, runpy, socket, struct, tempfile, threading, unittest, urllib.request, urllib.error
 from unittest import mock
 from netlab import __version__, common, discovery, perf, wifi, snmp, pcap, server
 from netlab.store import Store
@@ -150,6 +150,33 @@ class Tests(unittest.TestCase):
             self.assertIn(b"packets", call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"}))
             srv.shutdown(); srv.server_close()
 
+    def test_server_configures_receiver_with_dashboard_network(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(
+                server.perf, "Receiver"
+            ) as receiver_class:
+                receiver_class.return_value = mock.Mock()
+
+                srv = server.make_server(
+                    0,
+                    os.path.join(d, "receiver.db"),
+                    host="127.0.0.1",
+                    allowed_network="127.0.0.0/8"
+                )
+
+                receiver_class.assert_called_once_with(
+                    host="127.0.0.1",
+                    allowed_network=mock.ANY
+                )
+                configured_network = receiver_class.call_args.kwargs[
+                    "allowed_network"
+                ]
+                self.assertEqual(
+                    str(configured_network), "127.0.0.0/8"
+                )
+
+                srv.server_close()
+
     def test_server_lan_mode_requires_exact_host_and_allowed_subnet(self):
         with tempfile.TemporaryDirectory() as d:
             srv = server.make_server(
@@ -178,6 +205,68 @@ class Tests(unittest.TestCase):
                     0, os.path.join(d, "lan.db"),
                     host="127.0.0.1", allowed_network="192.168.68.0/24"
                 )
+
+class RunCliTests(unittest.TestCase):
+    def run_cli(self, *args):
+        script = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "run.py"
+        )
+        with mock.patch("sys.argv", ["run.py", *args]):
+            runpy.run_path(script, run_name="__main__")
+
+    def test_throughput_server_defaults_to_localhost(self):
+        with mock.patch.object(
+            perf, "serve_throughput", side_effect=KeyboardInterrupt
+        ) as serve:
+            self.run_cli("--throughput-server")
+
+        serve.assert_called_once_with(
+            host="127.0.0.1",
+            allowed_network=None
+        )
+
+    def test_throughput_server_lan_uses_detected_subnet(self):
+        detected = {
+            "ip": "192.168.68.105",
+            "subnet": "192.168.68.0/24",
+            "subnet_note": ""
+        }
+
+        with mock.patch.object(
+            discovery, "local_subnet", return_value=detected
+        ) as detect:
+            with mock.patch.object(
+                perf, "serve_throughput", side_effect=KeyboardInterrupt
+            ) as serve:
+                self.run_cli("--throughput-server", "--lan")
+
+        detect.assert_called_once_with()
+        serve.assert_called_once_with(
+            host="192.168.68.105",
+            allowed_network="192.168.68.0/24"
+        )
+
+    def test_throughput_server_lan_rejects_missing_subnet(self):
+        unavailable = {
+            "ip": None,
+            "subnet": None,
+            "subnet_note": "Private network unavailable."
+        }
+
+        with mock.patch.object(
+            discovery, "local_subnet", return_value=unavailable
+        ):
+            with mock.patch.object(
+                perf, "serve_throughput"
+            ) as serve:
+                with self.assertRaisesRegex(
+                    SystemExit, "Private network unavailable"
+                ):
+                    self.run_cli("--throughput-server", "--lan")
+
+        serve.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

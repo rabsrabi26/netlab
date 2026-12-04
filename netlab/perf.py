@@ -1,4 +1,4 @@
-import re, shutil, socket, ssl, statistics, struct, threading, time
+import ipaddress, re, shutil, socket, ssl, statistics, struct, threading, time
 import urllib.error, urllib.request
 from .common import run, finding, IS_WINDOWS
 
@@ -216,8 +216,13 @@ def _handle(conn, max_transfer_bytes=MAX_TRANSFER_BYTES):
 
 def serve_throughput(port=5301, host="0.0.0.0", ready=None, stop=None,
                      max_clients=MAX_RECEIVER_CLIENTS,
-                     max_transfer_bytes=MAX_TRANSFER_BYTES):
+                     max_transfer_bytes=MAX_TRANSFER_BYTES,
+                     allowed_network=None):
     stop = stop or threading.Event()
+    network = (
+        ipaddress.ip_network(allowed_network, strict=False)
+        if allowed_network else None
+    )
     slots = threading.BoundedSemaphore(max(1, int(max_clients)))
     active = set()
     active_lock = threading.Lock()
@@ -238,9 +243,20 @@ def serve_throughput(port=5301, host="0.0.0.0", ready=None, stop=None,
         try:
             while not stop.is_set():
                 try:
-                    conn, _ = s.accept()
+                    conn, address = s.accept()
                 except socket.timeout:
                     continue
+
+                if network:
+                    try:
+                        client_ip = ipaddress.ip_address(address[0])
+                    except ValueError:
+                        conn.close()
+                        continue
+
+                    if client_ip.version != network.version or client_ip not in network:
+                        conn.close()
+                        continue
 
                 if stop.is_set() or not slots.acquire(blocking=False):
                     conn.close()
@@ -277,11 +293,18 @@ def serve_throughput(port=5301, host="0.0.0.0", ready=None, stop=None,
 
 class Receiver:
     """Dashboard receiver. Stops itself after ten minutes."""
-    def __init__(self, port=5301, lifetime=600, host="0.0.0.0"):
+    def __init__(
+        self, port=5301, lifetime=600, host="0.0.0.0",
+        allowed_network=None
+    ):
         self.requested_port = port
         self.port = port
         self.lifetime = lifetime
         self.default_host = host
+        self.allowed_network = (
+            ipaddress.ip_network(allowed_network, strict=False)
+            if allowed_network else None
+        )
         self.host = host
         self.stop_event, self.thread, self.timer = None, None, None
 
@@ -303,7 +326,8 @@ class Receiver:
                     self.port,
                     host=self.host,
                     ready=lambda p: (setattr(self, "port", p), ready.set()),
-                    stop=self.stop_event
+                    stop=self.stop_event,
+                    allowed_network=self.allowed_network
                 )
             except OSError as e:
                 error.append(e)
