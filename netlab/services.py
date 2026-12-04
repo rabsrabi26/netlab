@@ -1,0 +1,170 @@
+"""Framework-independent application services for NetLab."""
+
+import os
+
+from . import (
+    __version__,
+    capabilities,
+    common,
+    discovery,
+    doctor,
+    mobile,
+    pcap,
+    perf,
+    snmp,
+    wifi,
+)
+
+
+NOT_SAVED = {"doctor", "receiver", "coverage_sample"}
+
+
+class NetLabServices:
+    """Shared application operations, independent of the user interface."""
+
+    def __init__(self, store, data_dir, receiver):
+        self.store = store
+        self.data_dir = os.path.abspath(data_dir)
+        self.receiver = receiver
+        self.captures_dir = os.path.join(self.data_dir, "captures")
+        self.action_registry = self._build_actions()
+
+    def _capture(self, params):
+        os.makedirs(self.captures_dir, exist_ok=True)
+
+        filename = os.path.join(
+            self.captures_dir,
+            "capture-" + os.urandom(4).hex() + ".pcap",
+        )
+
+        result, saved_to = pcap.capture(
+            params.get("interface", ""),
+            params.get("seconds", 10),
+            filename,
+        )
+        result["saved_to"] = saved_to
+        return result
+
+    def _receive(self, params):
+        command = params.get("command", "status")
+        info = discovery.local_subnet()
+
+        if command == "start":
+            self.receiver.start()
+        elif command == "stop":
+            self.receiver.stop()
+
+        running = self.receiver.running()
+
+        return {
+            "running": running,
+            "port": self.receiver.port,
+            "ip": self.receiver.host if running else info.get("ip"),
+            "subnet_note": info.get("subnet_note", ""),
+        }
+
+    def _build_actions(self):
+        return {
+            "discovery": lambda p: discovery.scan(
+                p["subnet"],
+                self.store.known_devices(),
+                p.get("ports", True),
+            ),
+            "latency": lambda p: perf.latency(
+                p["host"],
+                p.get("count", 20),
+                p.get("method", "ping"),
+                p.get("port", 443),
+            ),
+            "dns": lambda p: perf.dns_test(p["host"]),
+            "traceroute": lambda p: perf.traceroute(
+                p["host"],
+                p.get("max_hops", 30),
+            ),
+            "throughput": lambda p: perf.throughput(
+                p["host"],
+                p.get("port", 5301),
+                p.get("seconds", 5),
+            ),
+            "internet": lambda p: {
+                **perf.internet_speed(
+                    p.get("limit_mb", 25),
+                    p.get("seconds", 8),
+                ),
+                **(mobile.network_info() if common.IS_ANDROID else {}),
+            },
+            "receiver": self._receive,
+            "wifi": lambda p: wifi.scan(),
+            "snmp": lambda p: snmp.poll(
+                p["host"],
+                p.get("community", ""),
+                p.get("seconds", 10),
+                161,
+                p.get("version", "2c"),
+                p.get("user", ""),
+                p.get("auth_password", ""),
+                p.get("priv_password", ""),
+                p.get("auth_protocol", "SHA"),
+            ),
+            "capture": self._capture,
+            "cellular": lambda p: mobile.signal(),
+            "coverage_sample": lambda p: mobile.coverage_sample(
+                p.get("provider", "gps"),
+            ),
+            "usage": lambda p: mobile.usage(
+                p.get("seconds", 10),
+                self.store.latest("usage"),
+            ),
+            "doctor": lambda p: doctor.checks(self.data_dir),
+        }
+
+    def run_action(self, kind, params=None, label=""):
+        """Execute a registered action and persist eligible results."""
+
+        if kind not in self.action_registry:
+            raise ValueError("Unknown action.")
+
+        result = self.action_registry[kind](params or {})
+
+        if kind not in NOT_SAVED:
+            result["run_id"] = self.save_result(kind, label, result)
+
+        return result
+
+    def save_result(self, kind, label, result):
+        """Save a result and return its database run ID."""
+
+        return self.store.save(kind, str(label)[:100], result)
+
+    def get_info(self):
+        """Return general application and local-network information."""
+
+        possible, why = pcap.can_capture()
+
+        return {
+            **discovery.local_subnet(),
+            "version": __version__,
+            "platform": common.PLATFORM,
+            "capture": possible,
+            "capture_note": why,
+        }
+
+    def get_capabilities(self):
+        return capabilities.detect()
+
+    def get_history(self):
+        return self.store.list()
+
+    def get_run(self, run_id):
+        return self.store.get(run_id)
+
+    def export_history(self, kind):
+        return self.store.csv(kind)
+
+    def analyse_pcap(self, content):
+        return pcap.analyse_bytes(content)
+
+    def save_rows(self, kind, rows, label=""):
+        """Save survey or coverage rows using the existing storage format."""
+
+        return self.save_result(kind, label, {"rows": rows})

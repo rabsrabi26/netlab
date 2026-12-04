@@ -343,6 +343,112 @@ class Platforms(unittest.TestCase):
         with socket.create_server(("127.0.0.1", r.port)):
             pass
 
+    def test_receiver_bind_failure_leaves_no_live_thread(self):
+        with socket.create_server(("127.0.0.1", 0)) as occupied:
+            port = occupied.getsockname()[1]
+            receiver = perf.Receiver(
+                port=port, lifetime=60, host="127.0.0.1"
+            )
+
+            with self.assertRaisesRegex(ValueError, "Cannot listen"):
+                receiver.start()
+
+            self.assertFalse(receiver.running())
+            self.assertIsNone(receiver.thread)
+            self.assertIsNone(receiver.stop_event)
+
+    def test_receiver_startup_timeout_cleans_up_thread(self):
+        receiver = perf.Receiver(
+            port=0, lifetime=60, host="127.0.0.1"
+        )
+
+        def delayed_server(*args, **kwargs):
+            kwargs["stop"].wait(10)
+
+        with mock.patch.object(
+            perf, "serve_throughput", side_effect=delayed_server
+        ):
+            with self.assertRaisesRegex(ValueError, "Timed out"):
+                receiver.start()
+
+        self.assertFalse(receiver.running())
+        self.assertIsNone(receiver.thread)
+        self.assertIsNone(receiver.stop_event)
+
+    def test_receiver_automatic_expiry_allows_restart(self):
+        receiver = perf.Receiver(
+            port=0, lifetime=0.1, host="127.0.0.1"
+        )
+        receiver.start()
+
+        deadline = time.monotonic() + 3
+        while receiver.running() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        self.assertFalse(receiver.running())
+        self.assertIsNone(receiver.thread)
+
+        receiver.start()
+        try:
+            self.assertTrue(receiver.running())
+        finally:
+            receiver.stop()
+
+        self.assertFalse(receiver.running())
+
+    def test_receiver_repeated_stop_is_safe(self):
+        receiver = perf.Receiver(
+            port=0, lifetime=60, host="127.0.0.1"
+        )
+
+        receiver.stop()
+        receiver.stop()
+
+        receiver.start()
+        receiver.stop()
+        receiver.stop()
+
+        self.assertFalse(receiver.running())
+
+    def test_receiver_concurrent_starts_create_one_server(self):
+        receiver = perf.Receiver(
+            port=0, lifetime=60, host="127.0.0.1"
+        )
+        barrier = threading.Barrier(4)
+        errors = []
+
+        def start_receiver():
+            try:
+                barrier.wait(timeout=3)
+                receiver.start()
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [
+            threading.Thread(target=start_receiver)
+            for _ in range(3)
+        ]
+
+        for worker in workers:
+            worker.start()
+
+        barrier.wait(timeout=3)
+
+        for worker in workers:
+            worker.join(7)
+
+        try:
+            self.assertTrue(
+                all(not worker.is_alive() for worker in workers)
+            )
+            self.assertEqual(errors, [])
+            self.assertTrue(receiver.running())
+            self.assertIsNotNone(receiver.thread)
+        finally:
+            receiver.stop()
+
+        self.assertFalse(receiver.running())
+
     def test_receiver_rejects_clients_outside_allowed_subnet(self):
         stop = threading.Event()
         ready = threading.Event()

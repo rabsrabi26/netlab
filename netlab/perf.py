@@ -292,7 +292,8 @@ def serve_throughput(port=5301, host="0.0.0.0", ready=None, stop=None,
 
 
 class Receiver:
-    """Dashboard receiver. Stops itself after ten minutes."""
+    """Dashboard receiver with synchronized startup and shutdown."""
+
     def __init__(
         self, port=5301, lifetime=600, host="0.0.0.0",
         allowed_network=None
@@ -307,58 +308,115 @@ class Receiver:
         )
         self.host = host
         self.stop_event, self.thread, self.timer = None, None, None
+        self._state_lock = threading.Lock()
 
     def running(self):
-        return bool(self.thread and self.thread.is_alive())
+        with self._state_lock:
+            return bool(self.thread and self.thread.is_alive())
 
     def start(self, host=None):
-        if self.running():
-            return
+        with self._state_lock:
+            if self.thread and self.thread.is_alive():
+                if self.stop_event and self.stop_event.is_set():
+                    raise RuntimeError(
+                        "The throughput receiver is still shutting down."
+                    )
+                return
 
-        self.host = host or self.default_host
-        self.port = self.requested_port
-        self.stop_event = threading.Event()
-        ready, error = threading.Event(), []
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
 
-        def serve():
-            try:
-                serve_throughput(
-                    self.port,
-                    host=self.host,
-                    ready=lambda p: (setattr(self, "port", p), ready.set()),
-                    stop=self.stop_event,
-                    allowed_network=self.allowed_network
+            self.thread = None
+            self.stop_event = None
+
+            self.host = host or self.default_host
+            self.port = self.requested_port
+            self.stop_event = threading.Event()
+            ready, error = threading.Event(), []
+
+            def serve():
+                try:
+                    serve_throughput(
+                        self.port,
+                        host=self.host,
+                        ready=lambda p: (
+                            setattr(self, "port", p),
+                            ready.set()
+                        ),
+                        stop=self.stop_event,
+                        allowed_network=self.allowed_network
+                    )
+                except OSError as exc:
+                    error.append(exc)
+                    ready.set()
+
+            self.thread = threading.Thread(target=serve, daemon=True)
+            self.thread.start()
+
+            if not ready.wait(5):
+                self.stop_event.set()
+                self.thread.join(3)
+
+                if self.thread.is_alive():
+                    raise RuntimeError(
+                        "Receiver startup timed out and its thread "
+                        "did not terminate."
+                    )
+
+                self.thread = None
+                self.stop_event = None
+                raise ValueError(
+                    "Timed out while starting the throughput receiver."
                 )
-            except OSError as e:
-                error.append(e)
-                ready.set()
 
-        self.thread = threading.Thread(target=serve, daemon=True)
-        self.thread.start()
+            if error:
+                self.thread.join(3)
 
-        if not ready.wait(5):
-            self.stop_event.set()
-            self.thread.join(1)
-            raise ValueError("Timed out while starting the throughput receiver.")
+                if self.thread.is_alive():
+                    raise RuntimeError(
+                        "Receiver startup failed and its thread "
+                        "did not terminate."
+                    )
 
-        if error:
-            self.thread.join(1)
-            raise ValueError(f"Cannot listen on TCP {self.port}: {error[0]}")
+                message = str(error[0])
+                self.thread = None
+                self.stop_event = None
+                raise ValueError(
+                    f"Cannot listen on TCP {self.port}: {message}"
+                )
 
-        self.timer = threading.Timer(self.lifetime, self.stop_event.set)
-        self.timer.daemon = True
-        self.timer.start()
+            self.timer = threading.Timer(self.lifetime, self.stop)
+            self.timer.daemon = True
+            self.timer.start()
 
     def stop(self):
-        if self.timer:
-            self.timer.cancel()
-            self.timer = None
+        with self._state_lock:
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
 
-        if self.stop_event:
-            self.stop_event.set()
+            if self.stop_event:
+                self.stop_event.set()
 
-        if self.thread and self.thread.is_alive():
-            self.thread.join(3)
+            thread = self.thread
+
+            if thread and thread is threading.current_thread():
+                raise RuntimeError(
+                    "The receiver cannot join its own server thread."
+                )
+
+            if thread and thread.is_alive():
+                thread.join(3)
+
+                if thread.is_alive():
+                    raise RuntimeError(
+                        "The throughput receiver did not stop "
+                        "within 3 seconds."
+                    )
+
+            self.thread = None
+            self.stop_event = None
 
 def throughput(host, port=5301, seconds=5):
     host, seconds = check_host(host), max(1, min(int(seconds), 30))
