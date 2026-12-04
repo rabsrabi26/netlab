@@ -360,7 +360,7 @@ async function task(button, status, message, fn) {
 const PAGES = {
   overview: { title: "Overview", ico: "home", group: "home", about: "Your latest results at a glance." },
   discovery: { title: "Devices", ico: "devices", group: "wired", about: "Find hosts on your subnet and spot new ones.", action: "Scan network",
-    fields: [["subnet", "Subnet", "192.168.1.0/24"], ["ports", "Check common ports", ["yes", "no"]]], hint: "Pings every address, reads the ARP table and compares with earlier scans." },
+    fields: [["subnet", "Subnet (CIDR)", ""], ["ports", "Check common ports", ["yes", "no"]]], hint: "Enter a subnet in CIDR notation. NetLab detects it automatically when possible; otherwise, enter it manually. Pings every address, reads the ARP table and compares with earlier scans." },
   latency: { title: "Latency", ico: "latency", group: "wired", about: "Delay, jitter and packet loss to any host.", action: "Test latency",
     fields: [["host", "Host", "1.1.1.1"], ["count", "Probes", "20"], ["method", "Method", ["ping", "tcp"]], ["port", "TCP port", "443"]], hint: "Use the tcp method if ping is blocked." },
   dns: { title: "DNS", ico: "dns", group: "wired", about: "Time name lookups through your system resolver.", action: "Test lookup", fields: [["host", "Name", "example.com"]] },
@@ -439,13 +439,34 @@ function pcapPage() {
     el("p", { className: "hint", textContent: "Works with Wireshark, tcpdump, Windows pktmon and PCAPdroid files up to 100 MB." }), el("p", { className: "row hint" }, button)), status, out];
 }
 function receiverPanel() {
-  const status = el("div", { className: "status", role: "status" }), text = el("p", { textContent: "Make this device the far end of a speed test." });
+  const status = el("div", { className: "status", role: "status" });
+  const text = el("p", { textContent: "Make this device the far end of a speed test." });
   const button = el("button", { type: "button" }, icon("download"), "Start receiver");
   let running = false;
-  const show = r => { running = r.running;
-    text.textContent = running ? `Receiving. On the other device enter ${r.ip || "this device's IP"} and port ${r.port}. Stops by itself after 10 minutes. Use only on a trusted network.` : "Make this device the far end of a speed test.";
-    button.replaceChildren(icon(running ? "bad" : "download"), running ? "Stop receiver" : "Start receiver"); };
-  button.onclick = () => task(button, status, "Working.", async () => show(await post("/api/receiver", { command: running ? "stop" : "start" })));
+
+  const show = r => {
+    running = r.running;
+    text.textContent = running
+      ? `Listening on ${r.ip}:${r.port}. On the other device, enter this IP address and port. This receiver is bound only to the detected network interface. Stops automatically after 10 minutes. Use only on a trusted network.`
+      : (r.subnet_note
+          ? `${r.subnet_note} The receiver is not running.`
+          : "Make this device the far end of a speed test.");
+
+    button.replaceChildren(
+      icon(running ? "bad" : "download"),
+      running ? "Stop receiver" : "Start receiver"
+    );
+  };
+
+  button.onclick = () => task(
+    button,
+    status,
+    "Working.",
+    async () => show(await post("/api/receiver", {
+      command: running ? "stop" : "start"
+    }))
+  );
+
   post("/api/receiver", {}).then(show).catch(() => {});
   return panel("Receive a test here", text, el("p", { className: "row" }, button), status);
 }
@@ -661,7 +682,20 @@ function go(key) {
 function applyInfo() {
   if (!info.version) return;
   const subnet = $("#page-discovery [name=subnet]");
-  if (subnet && !subnet.dataset.filled) { subnet.value = info.subnet; subnet.dataset.filled = "1"; }
+  if (subnet && !subnet.dataset.filled) {
+    if (info.subnet) {
+      subnet.value = info.subnet;
+      subnet.dataset.filled = "1";
+    } else {
+      subnet.placeholder = "e.g. 192.168.1.0/24";
+      subnet.dataset.filled = "1";
+      const note = el("p", {
+        className: "hint",
+        textContent: info.subnet_note || "Subnet detection unavailable. Enter your subnet manually in CIDR notation."
+      });
+      subnet.parentElement.after(note);
+    }
+  }
   for (const [key, page] of Object.entries(PAGES)) {
     const section = built[key];
     if (!section || section.querySelector(".platform")) continue;

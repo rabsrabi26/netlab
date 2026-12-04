@@ -22,11 +22,26 @@ def actions(store, data_dir, receiver):
         return r
     def receive(p):
         command = p.get("command", "status")
+        info = discovery.local_subnet()
+
         if command == "start":
-            receiver.start()
+            ip = info.get("ip")
+            if not ip:
+                raise ValueError(
+                    info.get("subnet_note")
+                    or "Cannot detect this device's LAN IPv4 address."
+                )
+            receiver.start(host=ip)
         elif command == "stop":
             receiver.stop()
-        return {"running": receiver.running(), "port": receiver.port, "ip": discovery.local_subnet()["ip"]}
+
+        running = receiver.running()
+        return {
+            "running": running,
+            "port": receiver.port,
+            "ip": receiver.host if running else info.get("ip"),
+            "subnet_note": info.get("subnet_note", "")
+        }
     return {
         "discovery": lambda p: discovery.scan(p["subnet"], store.known_devices(), p.get("ports", True)),
         "latency": lambda p: perf.latency(p["host"], p.get("count", 20), p.get("method", "ping"), p.get("port", 443)),

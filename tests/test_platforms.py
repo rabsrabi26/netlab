@@ -1,4 +1,4 @@
-import ctypes, json, os, socket, struct, tempfile, threading, unittest, urllib.error, urllib.request
+import ctypes, json, os, socket, struct, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from netlab import aes, common, discovery, ieee80211, mobile, pcap, perf, server, snmp, wifi, winwlan
@@ -124,13 +124,142 @@ class Platforms(unittest.TestCase):
         with socket.create_server(("127.0.0.1", 0)) as s:
             self.assertTrue(discovery.tcp_alive("127.0.0.1", (s.getsockname()[1],)))
 
-    def test_receiver_start_stop(self):
-        r = perf.Receiver(port=0)
+    def test_interface_prefix_linux_reads_actual_prefix(self):
+        output = "2: wlan0 inet 192.168.68.50/22 brd 192.168.71.255 scope global wlan0"
+        with mock.patch.object(discovery, "IS_WINDOWS", False), \
+             mock.patch.object(discovery, "run", return_value=(0, output)):
+            self.assertEqual(discovery.interface_prefix("192.168.68.50"), 22)
+
+    def test_interface_prefix_windows_reads_actual_prefix(self):
+        with mock.patch.object(discovery, "IS_WINDOWS", True), \
+             mock.patch.object(discovery, "run", return_value=(0, "22")):
+            self.assertEqual(discovery.interface_prefix("192.168.68.50"), 22)
+
+    def test_local_subnet_uses_detected_prefix(self):
+        with mock.patch.object(discovery, "IS_ANDROID", False), \
+             mock.patch.object(discovery, "route_ip", return_value="192.168.68.50"), \
+             mock.patch.object(discovery, "interface_prefix", return_value=22):
+            result = discovery.local_subnet()
+
+        self.assertEqual(result["ip"], "192.168.68.50")
+        self.assertEqual(result["subnet"], "192.168.68.0/22")
+        self.assertEqual(result["subnet_note"], "")
+
+    def test_local_subnet_does_not_guess_prefix(self):
+        with mock.patch.object(discovery, "IS_ANDROID", False), \
+             mock.patch.object(discovery, "route_ip", return_value="192.168.68.50"), \
+             mock.patch.object(discovery, "interface_prefix", return_value=None):
+            result = discovery.local_subnet()
+
+        self.assertEqual(result["ip"], "192.168.68.50")
+        self.assertIsNone(result["subnet"])
+        self.assertIn("prefix could not be detected", result["subnet_note"])
+
+    def test_android_subnet_requires_wifi_address(self):
+        for wifi_ip in (None, ""):
+            with self.subTest(wifi_ip=wifi_ip):
+                with mock.patch.object(discovery, "IS_ANDROID", True), \
+                     mock.patch.object(discovery, "android_wifi_ip", return_value=wifi_ip), \
+                     mock.patch.object(discovery, "route_ip") as route_ip, \
+                     mock.patch.object(discovery, "interface_prefix") as prefix:
+                    result = discovery.local_subnet()
+
+                self.assertIsNone(result["ip"])
+                self.assertIsNone(result["subnet"])
+                self.assertTrue(result["subnet_note"])
+                route_ip.assert_not_called()
+                prefix.assert_not_called()
+
+    def test_receiver_start_stop_and_actual_port(self):
+        r = perf.Receiver(port=0, lifetime=60, host="127.0.0.1")
         r.start()
         self.assertTrue(r.running())
+        self.assertGreater(r.port, 0)
+        with socket.create_connection(("127.0.0.1", r.port), timeout=2):
+            pass
         r.stop()
         self.assertFalse(r.running())
+        with socket.create_server(("127.0.0.1", r.port)):
+            pass
 
+    def test_drain_byte_limit(self):
+        sender, receiver = socket.socketpair()
+        try:
+            sender.sendall(b"x" * 10)
+            sender.shutdown(socket.SHUT_WR)
+            total, duration = perf._drain(receiver, max_bytes=4)
+            self.assertEqual(total, 4)
+            self.assertGreaterEqual(duration, 0)
+        finally:
+            sender.close()
+            receiver.close()
+
+    def test_upload_duration_limit(self):
+        sender, receiver = socket.socketpair()
+        try:
+            with self.assertRaises(socket.timeout):
+                perf._drain(receiver, max_bytes=100, max_seconds=0.05)
+        finally:
+            sender.close()
+            receiver.close()
+
+    def test_receiver_closes_active_client_on_stop(self):
+        r = perf.Receiver(port=0, lifetime=60, host="127.0.0.1")
+        r.start()
+        client = socket.create_connection(("127.0.0.1", r.port), timeout=2)
+        client.settimeout(2)
+        try:
+            client.sendall(b"N")
+            time.sleep(0.1)
+            r.stop()
+            self.assertFalse(r.running())
+            try:
+                received = client.recv(1)
+            except (ConnectionResetError, ConnectionAbortedError):
+                received = b""
+            self.assertEqual(received, b"")
+        finally:
+            client.close()
+            r.stop()
+
+    def test_receiver_rejects_excess_clients(self):
+        stop = threading.Event()
+        ready = threading.Event()
+        ports = []
+        errors = []
+
+        def run_server():
+            try:
+                perf.serve_throughput(
+                    port=0, host="127.0.0.1",
+                    ready=lambda p: (ports.append(p), ready.set()),
+                    stop=stop, max_clients=1
+                )
+            except OSError as exc:
+                errors.append(exc)
+                ready.set()
+
+        thread = threading.Thread(target=run_server, daemon=True)
+        thread.start()
+        first = second = None
+        try:
+            self.assertTrue(ready.wait(3))
+            self.assertFalse(errors)
+            first = socket.create_connection(("127.0.0.1", ports[0]), timeout=2)
+            first.settimeout(2)
+            first.sendall(b"N")
+            time.sleep(0.1)
+            second = socket.create_connection(("127.0.0.1", ports[0]), timeout=2)
+            second.settimeout(2)
+            self.assertEqual(second.recv(1), b"")
+        finally:
+            stop.set()
+            thread.join(3)
+            if first:
+                first.close()
+            if second:
+                second.close()
+        self.assertFalse(thread.is_alive())
     def test_internet_speed_against_local_server(self):
         class Fake(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -182,6 +311,51 @@ class Mobile(unittest.TestCase):
         self.assertEqual(r["rows"][0]["MB_since_last_run"], 2.0)
 
 class Server(unittest.TestCase):
+    def test_receiver_action_binds_detected_ip_and_rejects_unknown(self):
+        with tempfile.TemporaryDirectory() as d:
+            receiver = perf.Receiver(port=0, lifetime=60)
+            try:
+                acts = server.actions(
+                    server.Store(os.path.join(d, "receiver.db")),
+                    d,
+                    receiver
+                )
+                self.assertIn("discovery", acts)
+                self.assertIn("receiver", acts)
+
+                detected = {
+                    "ip": "127.0.0.1",
+                    "subnet": "127.0.0.0/8",
+                    "subnet_note": ""
+                }
+                with mock.patch.object(
+                    server.discovery, "local_subnet", return_value=detected
+                ):
+                    started = acts["receiver"]({"command": "start"})
+                    self.assertTrue(started["running"])
+                    self.assertEqual(started["ip"], "127.0.0.1")
+                    self.assertEqual(receiver.host, "127.0.0.1")
+                    self.assertGreater(started["port"], 0)
+
+                    stopped = acts["receiver"]({"command": "stop"})
+                    self.assertFalse(stopped["running"])
+                    self.assertFalse(receiver.running())
+
+                unknown = {
+                    "ip": None,
+                    "subnet": None,
+                    "subnet_note": "Network prefix unavailable."
+                }
+                with mock.patch.object(
+                    server.discovery, "local_subnet", return_value=unknown
+                ):
+                    with self.assertRaisesRegex(
+                        ValueError, "Network prefix unavailable"
+                    ):
+                        acts["receiver"]({"command": "start"})
+                    self.assertFalse(receiver.running())
+            finally:
+                receiver.stop()
     def test_new_actions(self):
         with tempfile.TemporaryDirectory() as d:
             srv = server.make_server(0, os.path.join(d, "t.db"))

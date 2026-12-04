@@ -26,11 +26,82 @@ def route_ip():
     finally:
         s.close()
 
-def local_subnet():
-    ip = (android_wifi_ip() if IS_ANDROID else None) or route_ip()
+def interface_prefix(ip):
+    """Return the actual IPv4 prefix length for an address, or None if unknown."""
     if not ip:
-        return {"ip": None, "subnet": "192.168.1.0/24"}
-    return {"ip": ip, "subnet": str(ipaddress.ip_network(ip + "/24", strict=False))}
+        return None
+
+    try:
+        address = str(ipaddress.IPv4Address(ip))
+    except ipaddress.AddressValueError:
+        return None
+
+    if IS_WINDOWS:
+        script = (
+            "$ErrorActionPreference = 'Stop'; "
+            f"(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{address}' "
+            "-ErrorAction Stop | Select-Object -First 1 -ExpandProperty PrefixLength)"
+        )
+        code, output = run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            timeout=10
+        )
+        if code == 0:
+            match = re.search(r"\b(\d{1,2})\b", output)
+            if match:
+                prefix = int(match.group(1))
+                if 0 <= prefix <= 32:
+                    return prefix
+        return None
+
+    code, output = run(["ip", "-o", "-4", "addr", "show"], timeout=8)
+    if code != 0:
+        return None
+
+    for line in output.splitlines():
+        match = re.search(r"\binet\s+(\d+(?:\.\d+){3})/(\d{1,2})\b", line)
+        if match and match.group(1) == address:
+            prefix = int(match.group(2))
+            if 0 <= prefix <= 32:
+                return prefix
+    return None
+
+
+def local_subnet():
+    if IS_ANDROID:
+        ip = android_wifi_ip()
+        if ip is None:
+            return {
+                "ip": None,
+                "subnet": None,
+                "subnet_note": "Could not determine the Wi-Fi address. Check Termux:API permissions."
+            }
+        if not ip:
+            return {
+                "ip": None,
+                "subnet": None,
+                "subnet_note": "Connect to Wi-Fi before scanning your network."
+            }
+    else:
+        ip = route_ip()
+
+    if not ip:
+        return {
+            "ip": None,
+            "subnet": None,
+            "subnet_note": "No active IPv4 network address was detected."
+        }
+
+    prefix = interface_prefix(ip)
+    if prefix is None:
+        return {
+            "ip": ip,
+            "subnet": None,
+            "subnet_note": "The network prefix could not be detected. Enter your subnet in CIDR notation."
+        }
+
+    network = ipaddress.ip_network(f"{ip}/{prefix}", strict=False)
+    return {"ip": ip, "subnet": str(network), "subnet_note": ""}
 
 def ping_once(ip):
     cmd = ["ping", "-n", "1", "-w", "800", ip] if IS_WINDOWS else ["ping", "-c", "1", "-W", "1", ip]

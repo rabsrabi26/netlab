@@ -156,6 +156,9 @@ def traceroute(host, max_hops=30):
 
 # ---- Throughput between two NetLab devices ----
 CHUNK = b"\0" * 65536
+MAX_RECEIVER_CLIENTS = 2
+MAX_TRANSFER_BYTES = 64 * 1024 * 1024 * 1024
+
 
 def _recv_exact(conn, n):
     # socket.MSG_WAITALL fails on Windows when a timeout is set, so read in a loop.
@@ -167,18 +170,35 @@ def _recv_exact(conn, n):
         data += part
     return data
 
-def _pump(conn, seconds):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        conn.sendall(CHUNK)
 
-def _drain(conn):
+def _pump(conn, seconds, max_bytes=None):
+    end = time.monotonic() + seconds
+    sent = 0
+    while time.monotonic() < end and (max_bytes is None or sent < max_bytes):
+        chunk = CHUNK
+        if max_bytes is not None:
+            chunk = chunk[:min(len(chunk), max_bytes - sent)]
+        conn.sendall(chunk)
+        sent += len(chunk)
+    return sent
+
+
+def _drain(conn, max_bytes=MAX_TRANSFER_BYTES, max_seconds=45):
     total, t = 0, time.perf_counter()
-    while data := conn.recv(65536):
+    deadline = time.monotonic() + max_seconds
+    while total < max_bytes:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout("Transfer exceeded the maximum duration.")
+        conn.settimeout(min(15, remaining))
+        data = conn.recv(min(65536, max_bytes - total))
+        if not data:
+            break
         total += len(data)
     return total, time.perf_counter() - t
 
-def _handle(conn):
+
+def _handle(conn, max_transfer_bytes=MAX_TRANSFER_BYTES):
     with conn:
         try:
             conn.settimeout(15)
@@ -186,57 +206,134 @@ def _handle(conn):
             if magic != b"NLTP":
                 return
             if mode == b"U":
-                total, dur = _drain(conn)
+                total, dur = _drain(conn, max_transfer_bytes)
                 conn.sendall(struct.pack("!Qd", total, dur))
             elif mode == b"D":
                 _pump(conn, min(secs, 30))
         except (OSError, struct.error):
             pass
 
-def serve_throughput(port=5301, host="0.0.0.0", ready=None, stop=None):
+
+def serve_throughput(port=5301, host="0.0.0.0", ready=None, stop=None,
+                     max_clients=MAX_RECEIVER_CLIENTS,
+                     max_transfer_bytes=MAX_TRANSFER_BYTES):
     stop = stop or threading.Event()
+    slots = threading.BoundedSemaphore(max(1, int(max_clients)))
+    active = set()
+    active_lock = threading.Lock()
+
     with socket.create_server((host, port)) as s:
-        s.settimeout(0.5)  # lets Ctrl+C and the stop button work on Windows too
+        s.settimeout(0.5)
         if ready:
             ready(s.getsockname()[1])
-        while not stop.is_set():
+
+        def worker(conn):
             try:
-                conn, _ = s.accept()
-            except socket.timeout:
-                continue
-            threading.Thread(target=_handle, args=(conn,), daemon=True).start()
+                _handle(conn, max_transfer_bytes)
+            finally:
+                with active_lock:
+                    active.discard(conn)
+                slots.release()
+
+        try:
+            while not stop.is_set():
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+
+                if stop.is_set() or not slots.acquire(blocking=False):
+                    conn.close()
+                    continue
+
+                with active_lock:
+                    active.add(conn)
+
+                try:
+                    threading.Thread(
+                        target=worker,
+                        args=(conn,),
+                        daemon=True
+                    ).start()
+                except RuntimeError:
+                    with active_lock:
+                        active.discard(conn)
+                    conn.close()
+                    slots.release()
+        finally:
+            # Closing active sockets interrupts workers blocked in recv/send.
+            with active_lock:
+                connections = list(active)
+            for conn in connections:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
 
 class Receiver:
-    """The far end of a speed test, started from the dashboard. Stops itself after ten minutes."""
-    def __init__(self, port=5301, lifetime=600):
-        self.port, self.lifetime = port, lifetime
+    """Dashboard receiver. Stops itself after ten minutes."""
+    def __init__(self, port=5301, lifetime=600, host="0.0.0.0"):
+        self.requested_port = port
+        self.port = port
+        self.lifetime = lifetime
+        self.default_host = host
+        self.host = host
         self.stop_event, self.thread, self.timer = None, None, None
 
     def running(self):
         return bool(self.thread and self.thread.is_alive())
 
-    def start(self):
+    def start(self, host=None):
         if self.running():
             return
-        self.stop_event, ready, error = threading.Event(), threading.Event(), []
+
+        self.host = host or self.default_host
+        self.port = self.requested_port
+        self.stop_event = threading.Event()
+        ready, error = threading.Event(), []
+
         def serve():
             try:
-                serve_throughput(self.port, ready=lambda p: ready.set(), stop=self.stop_event)
+                serve_throughput(
+                    self.port,
+                    host=self.host,
+                    ready=lambda p: (setattr(self, "port", p), ready.set()),
+                    stop=self.stop_event
+                )
             except OSError as e:
-                error.append(e); ready.set()
+                error.append(e)
+                ready.set()
+
         self.thread = threading.Thread(target=serve, daemon=True)
         self.thread.start()
-        ready.wait(5)
+
+        if not ready.wait(5):
+            self.stop_event.set()
+            self.thread.join(1)
+            raise ValueError("Timed out while starting the throughput receiver.")
+
         if error:
+            self.thread.join(1)
             raise ValueError(f"Cannot listen on TCP {self.port}: {error[0]}")
+
         self.timer = threading.Timer(self.lifetime, self.stop_event.set)
         self.timer.daemon = True
         self.timer.start()
 
     def stop(self):
-        if self.running():
+        if self.timer:
             self.timer.cancel()
+            self.timer = None
+
+        if self.stop_event:
             self.stop_event.set()
+
+        if self.thread and self.thread.is_alive():
             self.thread.join(3)
 
 def throughput(host, port=5301, seconds=5):
@@ -248,11 +345,11 @@ def throughput(host, port=5301, seconds=5):
                 c.settimeout(seconds + 15)
                 c.sendall(struct.pack("!4scB", b"NLTP", mode, seconds))
                 if mode == b"U":
-                    _pump(c, seconds)
+                    _pump(c, seconds, MAX_TRANSFER_BYTES)
                     c.shutdown(socket.SHUT_WR)
                     total, dur = struct.unpack("!Qd", _recv_exact(c, 16))
                 else:
-                    total, dur = _drain(c)
+                    total, dur = _drain(c, MAX_TRANSFER_BYTES)
         except OSError as e:
             raise ValueError(f"No NetLab speed test receiver answered at {host}:{port} ({e}). On that device, open "
                              "Speed and choose 'Start receiver', and allow it through the firewall.")
