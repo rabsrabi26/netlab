@@ -124,6 +124,26 @@ class Platforms(unittest.TestCase):
         with socket.create_server(("127.0.0.1", 0)) as s:
             self.assertTrue(discovery.tcp_alive("127.0.0.1", (s.getsockname()[1],)))
 
+    def test_reverse_dns_is_bounded_and_optional(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def blocked_lookup(ip):
+            started.set()
+            release.wait(2)
+            raise OSError("simulated slow resolver")
+
+        with mock.patch.object(discovery.socket, "gethostbyaddr", side_effect=blocked_lookup) as lookup:
+            results = [
+                discovery.reverse_dns(f"192.0.2.{i}", timeout=0.02)
+                for i in range(1, 6)
+            ]
+            self.assertEqual(results, [""] * 5)
+            self.assertTrue(started.wait(1))
+            self.assertEqual(lookup.call_count, 4)
+            release.set()
+            time.sleep(0.05)
+
     def test_interface_prefix_linux_reads_actual_prefix(self):
         output = "2: wlan0 inet 192.168.68.50/22 brd 192.168.71.255 scope global wlan0"
         with mock.patch.object(discovery, "IS_WINDOWS", False), \
@@ -260,6 +280,14 @@ class Platforms(unittest.TestCase):
         finally:
             client.close()
             r.stop()
+
+        # A stopped receiver must be restartable without retaining old clients.
+        r.start()
+        try:
+            self.assertTrue(r.running())
+        finally:
+            r.stop()
+        self.assertFalse(r.running())
 
     def test_receiver_rejects_excess_clients(self):
         stop = threading.Event()
