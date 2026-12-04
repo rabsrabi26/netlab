@@ -72,6 +72,17 @@ main{min-width:0;padding:26px clamp(14px,3vw,38px) 60px;max-width:1240px;width:1
 .good{--t:var(--good)}.warn{--t:var(--warn)}.bad{--t:var(--bad)}.info{--t:var(--info)}
 
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.capability-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:12px}
+.capability-item{min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:9px;padding:12px;background:var(--sunk)}
+.capability-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.capability-head strong{min-width:0;flex:1}
+.capability-status{font-size:12px;font-weight:600;border:1px solid currentColor;border-radius:99px;padding:2px 8px;white-space:nowrap}
+.capability-status.good{color:var(--good)}
+.capability-status.warn{color:var(--warn)}
+.capability-status.bad{color:var(--bad)}
+.capability-status.info{color:var(--info)}
+.capability-detail{font-size:13px;color:var(--mut);margin:8px 0 0}
+.capability-error{color:var(--bad)}
 .tile{min-width:0;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .tile .label{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:13px}
 .tile .big{font-size:34px;line-height:1.2}.tile .big small{font-size:15px;color:var(--mut);margin-left:4px}

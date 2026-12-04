@@ -630,6 +630,103 @@ let info = {};
 // Wait for charts to lay out, then open the print window.
 const printSoon = () => setTimeout(() => window.print(), 400);
 addEventListener("beforeprint", () => document.querySelectorAll("#page-history details").forEach(d => d.open = true));
+let capabilityRequest = null;
+let capabilityData = null;
+let capabilityError = null;
+
+function renderCapabilityList(data) {
+  const labels = {
+    available: ["Available", "good"],
+    permission_required: ["Permission required", "warn"],
+    limited: ["Limited", "info"],
+    unsupported: ["Unsupported", "bad"],
+    unavailable: ["Temporarily unavailable", "warn"]
+  };
+
+  const rows = Array.isArray(data.capabilities) ? data.capabilities : [];
+
+  return el("div", {},
+    el("p", {
+      className: "hint",
+      textContent: "Detected on " + (data.platform || "this device") +
+        ". These checks identify prerequisites; they do not guarantee that every operation will succeed."
+    }),
+    el("div", { className: "capability-grid" },
+      rows.map(item => {
+        const state = labels[item.status] || ["Unknown status", "info"];
+        const details = [
+          item.reason,
+          ...(item.requirements || []).map(x => "Requires: " + x),
+          ...(item.limitations || []).map(x => "Limitation: " + x)
+        ].filter(Boolean).join(" ");
+
+        return el("article", { className: "capability-item" },
+          el("div", { className: "capability-head" },
+            el("strong", { textContent: item.name || item.id || "Unknown capability" }),
+            el("span", {
+              className: "capability-status " + state[1],
+              textContent: state[0]
+            })
+          ),
+          details && el("p", {
+            className: "capability-detail",
+            textContent: details
+          })
+        );
+      })
+    )
+  );
+}
+
+function deviceCapabilitiesPanel() {
+  const loading = el("p", {
+    className: "hint",
+    textContent: "Checking this device's capabilities..."
+  });
+
+  const box = panel("Device capabilities", loading);
+
+  if (capabilityData) {
+    loading.replaceWith(renderCapabilityList(capabilityData));
+    return box;
+  }
+
+  if (capabilityError) {
+    loading.replaceWith(el("p", {
+      className: "hint capability-error",
+      textContent: "Could not load device capabilities: " + capabilityError.message
+    }));
+    return box;
+  }
+
+  if (!capabilityRequest) {
+    capabilityRequest = api("/api/capabilities").then(
+      data => {
+        capabilityData = data;
+        return data;
+      },
+      error => {
+        capabilityError = error;
+        return null;
+      }
+    );
+  }
+
+  capabilityRequest.then(data => {
+    if (!loading.isConnected) return;
+
+    loading.replaceWith(data
+      ? renderCapabilityList(data)
+      : el("p", {
+          className: "hint capability-error",
+          textContent: "Could not load device capabilities: " +
+            (capabilityError?.message || "Unknown error")
+        })
+    );
+  });
+
+  return box;
+}
 function overviewPage() {
   const body = el("div", { className: "out" });
   const shortcuts = [["discovery", "Find devices"], ["latency", "Check latency"], ["wifi", "Scan Wi-Fi"],
@@ -653,7 +750,7 @@ function overviewPage() {
       tile("This device", meta.ip || "No network", "", "computer", "", meta.subnet),
       tile("Latency", m ? num(m.avg_ms) : "—", m?.avg_ms != null ? "ms" : "", "latency", m ? ["bad", "warn", "good"].find(g => [grade(m.avg_ms, 50, 150), grade(m.loss_pct, .001, 2.5)].includes(g)) : "", lat ? `${lat.data.host}, ${m.loss_pct}% loss` : "Not run yet"),
       tile("Wi-Fi radios", wf ? num(wf.data.rows.length) : "—", "", "wifi", "", when(wf)),
-      tile("Last capture", cap ? num(cap.data.summary.packets) : "—", cap ? "packets" : "", "pcap", "", when(cap))));
+      tile("Last capture", cap ? num(cap.data.summary.packets) : "—", cap ? "packets" : "", "pcap", "", when(cap))), deviceCapabilitiesPanel());
   })().catch(e => body.replaceChildren(empty("bad", "Could not load the overview", e.message)));
   return [body, quick];
 }
