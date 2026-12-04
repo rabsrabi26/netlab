@@ -4,6 +4,26 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+### Added
+- Platform capability detection and a device capabilities panel.
+- Secure local network dashboard mode.
+- Transactional SQLite schema migrations.
+- Expanded SNMPv3 authentication and privacy support.
+
+### Security
+- Hardened HTTP server request handling and resource limits.
+- Restricted LAN throughput receiver access to the configured trusted subnet.
+- Hardened SNMP BER parsing, response validation, and UDP peer filtering.
+- Improved SNMPv3 authentication, privacy, engine identity, and response identifier validation.
+- Bounded reverse DNS lookups to prevent slow hostname resolution from delaying discovery.
+
+### Fixed
+- Improved receiver lifecycle handling when stopping with active clients.
+- Improved reliability of SNMP discovery and error handling.
+- Corrected the SNMPv3 smoke test to accept silent authentication rejection by real agents.
+
 ## [0.2.1] - 2026-12-04
 
 ### Fixed (phone test)

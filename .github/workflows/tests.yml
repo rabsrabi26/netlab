@@ -55,3 +55,106 @@ jobs:
       - name: Agent log
         if: failure()
         run: sudo cat /tmp/snmpd.log
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, snmp]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag, version, main ancestry, and changelog
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin main
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+
+          python3 - <<'PY'
+          import ast
+          import os
+          import re
+          from datetime import date
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              raise SystemExit(f"Invalid release tag: {tag}")
+
+          version = tag[1:]
+          source = ast.parse(
+              Path("netlab/__init__.py").read_text(encoding="utf-8")
+          )
+
+          package_version = None
+          for node in source.body:
+              if isinstance(node, ast.Assign):
+                  if any(
+                      isinstance(target, ast.Name)
+                      and target.id == "__version__"
+                      for target in node.targets
+                  ):
+                      package_version = ast.literal_eval(node.value)
+                      break
+
+          if package_version != version:
+              raise SystemExit(
+                  f"Tag version {version} does not match "
+                  f"package version {package_version}."
+              )
+
+          lines = Path("CHANGELOG.md").read_text(
+              encoding="utf-8"
+          ).splitlines()
+
+          heading_prefix = f"## [{version}] - "
+          matches = [
+              i for i, line in enumerate(lines)
+              if line.startswith(heading_prefix)
+          ]
+
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"Expected one dated changelog section for {version}."
+              )
+
+          start = matches[0]
+          release_date = lines[start][len(heading_prefix):]
+
+          try:
+              date.fromisoformat(release_date)
+          except ValueError:
+              raise SystemExit("Invalid release date in changelog.")
+
+          end = next(
+              (
+                  i for i in range(start + 1, len(lines))
+                  if lines[i].startswith("## [")
+              ),
+              len(lines),
+          )
+
+          notes = "\n".join(lines[start + 1:end]).strip()
+
+          if not notes:
+              raise SystemExit("Release changelog section is empty.")
+
+          Path("release-notes.md").write_text(
+              notes + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "NetLab $GITHUB_REF_NAME" --notes-file release-notes.md
