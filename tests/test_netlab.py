@@ -134,5 +134,34 @@ class Tests(unittest.TestCase):
             self.assertIn(b"packets", call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"}))
             srv.shutdown(); srv.server_close()
 
+    def test_server_lan_mode_requires_exact_host_and_allowed_subnet(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(
+                0, os.path.join(d, "lan.db"),
+                host="127.0.0.1", allowed_network="127.0.0.0/8"
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            try:
+                request = urllib.request.Request(url + "/", headers={"Host": f"127.0.0.1:{srv.server_address[1]}"})
+                self.assertIn(b"NetLab", urllib.request.urlopen(request, timeout=5).read())
+
+                request = urllib.request.Request(url + "/", headers={"Host": f"localhost:{srv.server_address[1]}"})
+                with self.assertRaises(urllib.error.HTTPError) as c:
+                    urllib.request.urlopen(request, timeout=5)
+                self.assertEqual(c.exception.code, 403)
+                c.exception.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_server_lan_mode_rejects_bind_outside_allowed_subnet(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                server.make_server(
+                    0, os.path.join(d, "lan.db"),
+                    host="127.0.0.1", allowed_network="192.168.68.0/24"
+                )
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-import json, os, sys, traceback
+import ipaddress, json, os, sys, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from . import __version__, common, discovery, perf, wifi, snmp, pcap, mobile, doctor
@@ -62,7 +62,12 @@ def actions(store, data_dir, receiver):
         "doctor": lambda p: doctor.checks(data_dir),
     }
 
-def make_server(port, db_path):
+def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
+    network = ipaddress.ip_network(allowed_network, strict=False) if allowed_network else None
+    if network:
+        address = ipaddress.ip_address(host)
+        if network.version != 4 or address not in network or not network.is_private:
+            raise ValueError("LAN mode requires a private IPv4 bind address inside the allowed subnet.")
     store = Store(db_path)
     receiver = perf.Receiver()
     acts = actions(store, os.path.dirname(os.path.abspath(db_path)), receiver)
@@ -81,11 +86,20 @@ def make_server(port, db_path):
             self.wfile.write(body)
 
         def local(self):
-            # Blocks DNS-rebinding: only accept requests addressed to this machine.
+            # Exact Host validation prevents DNS-rebinding; LAN mode also limits client IPs.
             p = self.server.server_address[1]
-            if self.headers.get("Host") in (f"127.0.0.1:{p}", f"localhost:{p}"):
+            if network is None:
+                allowed = self.headers.get("Host") in (f"127.0.0.1:{p}", f"localhost:{p}")
+            else:
+                allowed = self.headers.get("Host") == f"{host}:{p}"
+                try:
+                    client_ip = ipaddress.ip_address(self.client_address[0])
+                    allowed = allowed and client_ip.version == 4 and client_ip in network
+                except ValueError:
+                    allowed = False
+            if allowed:
                 return True
-            self.send(403, {"error": "Forbidden host."})
+            self.send(403, {"error": "Forbidden host or client network."})
             return False
 
         def do_GET(self):
@@ -147,4 +161,4 @@ def make_server(port, db_path):
         # On Windows, address reuse would let a second (or old) NetLab share the port unnoticed.
         allow_reuse_address = not common.IS_WINDOWS
 
-    return Server(("127.0.0.1", port), Handler)
+    return Server((host, port), Handler)
