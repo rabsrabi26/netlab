@@ -69,7 +69,9 @@ def parse_pdu(body):
     fields = list(items(body))
     if len(fields) != 4 or [x[0] for x in fields[:3]] != [2, 2, 2] or fields[3][0] != 0x30:
         raise ValueError("Malformed SNMP protocol data unit.")
-    rid, err = (int.from_bytes(value, "big", signed=True) for _, value in fields[:2])
+    if any(not value for _, value in fields[:3]):
+        raise ValueError("SNMP protocol data unit contains an empty integer.")
+    rid = int.from_bytes(fields[0][1], "big", signed=True)
     bindings = list(items(fields[3][1]))
     if not bindings or bindings[0][0] != 0x30:
         raise ValueError("SNMP response contains no variable binding.")
@@ -212,8 +214,10 @@ class V3Client(Client):
         header = list(items(parts[1][1]))
         if len(header) != 4 or [x[0] for x in header] != [2, 2, 4, 2]:
             raise ValueError("Malformed SNMPv3 message header.")
-        if len(header[2][1]) != 1 or int.from_bytes(header[3][1], "big") != 3:
-            raise ValueError("Invalid SNMPv3 message flags or security model.")
+        if (any(not header[i][1] for i in (0, 1, 3)) or len(header[2][1]) != 1
+                or int.from_bytes(header[3][1], "big") != 3):
+            raise ValueError("Invalid SNMPv3 message header fields.")
+        self.last_msg_id = int.from_bytes(header[0][1], "big", signed=True)
         flags = header[2][1][0]
         if flags & ~0x07 or (flags & 2 and not flags & 1):
             raise ValueError("Invalid SNMPv3 security flags.")
@@ -221,8 +225,14 @@ class V3Client(Client):
         if len(usm) != 6 or [x[0] for x in usm] != [4, 2, 2, 4, 4, 4]:
             raise ValueError("Malformed SNMPv3 security parameters.")
         engine, boots, etime, user, mac, salt = [v for _, v in usm]
+        if not boots or not etime:
+            raise ValueError("Invalid SNMPv3 engine time parameters.")
         boots, etime = int.from_bytes(boots, "big"), int.from_bytes(etime, "big")
         if flags & 1:
+            if user != self.user:
+                raise ValueError("SNMPv3 response user does not match the configured user.")
+            if self.engine and engine != self.engine:
+                raise ValueError("SNMPv3 response came from an unexpected authoritative engine.")
             if not self.auth_key or len(mac) != self.mac_len or data.count(mac) != 1:
                 raise ValueError("Bad SNMPv3 authentication field.")
             expected = hmac.new(self.auth_key, data.replace(mac, bytes(len(mac))), self.digest).digest()
@@ -271,7 +281,7 @@ class V3Client(Client):
                     self.sync(engine, boots, etime)
                     continue
                 raise ValueError(USM_REPORTS.get(code, f"SNMPv3 rejected the request ({noid})."))
-            if tag != 0xA2 or got != rid:
+            if tag != 0xA2 or got != rid or self.last_msg_id != rid:
                 continue
             if self.auth_pw and not flags & 1:
                 raise ValueError("SNMPv3 reply was not authenticated.")
