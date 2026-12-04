@@ -1,6 +1,6 @@
 import json, os, socket, struct, tempfile, threading, unittest, urllib.request, urllib.error
 from unittest import mock
-from netlab import __version__, discovery, perf, wifi, snmp, pcap, server
+from netlab import __version__, common, discovery, perf, wifi, snmp, pcap, server
 from netlab.store import Store
 
 def eth_ip(proto, payload, src="10.0.0.1", dst="10.0.0.2"):
@@ -85,7 +85,8 @@ class Tests(unittest.TestCase):
                           ("Reply from x: bytes=32 time<1ms TTL=128", 1.0),
                           ("Reply from x: bytes=32 time=23ms TTL=57", 23.0),
                           ("Reply from x: Destination host unreachable.", None)):
-            with mock.patch.object(perf, "run", return_value=(0, out)):
+            with mock.patch.object(perf, "run", return_value=(0, out)), \
+                 mock.patch.object(perf.shutil, "which", return_value="ping"):
                 self.assertEqual(perf.latency("x", 1)["rows"][0]["ms"], want)
 
     def test_snmp_poll_against_fake_agent(self):
@@ -121,6 +122,22 @@ class Tests(unittest.TestCase):
             self.assertIn(b"NetLab", call("/"))
             for asset in ("/style.css", "/app.js", "/logo.svg"):
                 self.assertTrue(call(asset))
+            capability_data = json.loads(call("/api/capabilities"))
+            self.assertEqual(capability_data["platform"], common.PLATFORM)
+            self.assertEqual(len(capability_data["capabilities"]), 13)
+
+            capability_ids = [
+                item["id"] for item in capability_data["capabilities"]
+            ]
+            self.assertEqual(len(capability_ids), len(set(capability_ids)))
+
+            valid_statuses = {
+                "available", "permission_required", "limited",
+                "unsupported", "unavailable"
+            }
+            for item in capability_data["capabilities"]:
+                self.assertIn(item["status"], valid_statuses)
+                self.assertEqual(item["available"], item["status"] == "available")
             with self.assertRaises(urllib.error.HTTPError) as c:
                 call("/../server.py")
             self.assertEqual(c.exception.code, 404); c.exception.close()
@@ -132,6 +149,35 @@ class Tests(unittest.TestCase):
             self.assertIn("'=cmd,-40", call("/api/export?kind=survey").decode())
             self.assertIn(b"packets", call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"}))
             srv.shutdown(); srv.server_close()
+
+    def test_server_lan_mode_requires_exact_host_and_allowed_subnet(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(
+                0, os.path.join(d, "lan.db"),
+                host="127.0.0.1", allowed_network="127.0.0.0/8"
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            try:
+                request = urllib.request.Request(url + "/", headers={"Host": f"127.0.0.1:{srv.server_address[1]}"})
+                self.assertIn(b"NetLab", urllib.request.urlopen(request, timeout=5).read())
+
+                request = urllib.request.Request(url + "/", headers={"Host": f"localhost:{srv.server_address[1]}"})
+                with self.assertRaises(urllib.error.HTTPError) as c:
+                    urllib.request.urlopen(request, timeout=5)
+                self.assertEqual(c.exception.code, 403)
+                c.exception.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_server_lan_mode_rejects_bind_outside_allowed_subnet(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                server.make_server(
+                    0, os.path.join(d, "lan.db"),
+                    host="127.0.0.1", allowed_network="192.168.68.0/24"
+                )
 
 if __name__ == "__main__":
     unittest.main()

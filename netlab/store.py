@@ -31,11 +31,21 @@ class Store:
             rows = db.execute("SELECT data FROM runs WHERE kind='discovery'").fetchall()
         return {d["mac"] or d["ip"] for (x,) in rows for d in json.loads(x)["rows"]}
 
+    def latest(self, kind):
+        with closing(self._db()) as db:
+            r = db.execute("SELECT data FROM runs WHERE kind=? ORDER BY id DESC LIMIT 1", (kind,)).fetchone()
+        return json.loads(r[0]) if r else None
+
     def csv(self, kind):
         """All rows of every run of one kind, with run id, time and label."""
         with closing(self._db()) as db:
             runs = db.execute("SELECT id,ts,label,data FROM runs WHERE kind=? ORDER BY id", (kind,)).fetchall()
-        rows = [{"run_id": i, "time": t, "label": l, **r} for i, t, l, d in runs for r in json.loads(d).get("rows", [])]
+        context = ("host", "method", "subnet", "operator", "network_type", "interval_s")
+        rows = []
+        for i, t, l, d in runs:
+            data = json.loads(d)
+            extra = {k: data[k] for k in context if k in data}
+            rows += [{"run_id": i, "run_time": t, "label": l, **extra, **r} for r in data.get("rows", [])]
         fields = list(dict.fromkeys(k for r in rows for k in r))
         out = io.StringIO()
         w = csv.DictWriter(out, fields)

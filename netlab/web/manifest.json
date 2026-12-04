@@ -1,0 +1,3 @@
+{"name": "NetLab", "short_name": "NetLab", "start_url": "/", "display": "standalone",
+ "background_color": "#14243d", "theme_color": "#14243d",
+ "icons": [{"src": "/logo.svg", "sizes": "any", "type": "image/svg+xml"}]}

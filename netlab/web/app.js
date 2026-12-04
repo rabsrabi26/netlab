@@ -36,6 +36,13 @@ const ICONS = {
   run: "M8 5l11 7-11 7z", upload: "M12 16V4M7 9l5-5 5 5M4 20h16", download: "M12 4v12M7 11l5 5 5-5M4 20h16",
   sun: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M19 5l-1.500 1.500M6.500 17.500L5 19",
   moon: "M20 14A8 8 0 1110 4a7 7 0 0010 10z", auto: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18M12 7l6 2M12 12h9M12 17l6-2",
+  traceroute: "M5 19a2 2 0 100-4 2 2 0 000 4zM19 9a2 2 0 100-4 2 2 0 000 4zM7 17h7a3 3 0 000-6h-4a3 3 0 010-6h7",
+  cellular: "M4 20v-3M9 20v-7M14 20V9M19 20V4",
+  coverage: "M12 21s-7-6.500-7-11.500a7 7 0 0114 0C19 14.500 12 21 12 21zM12 12a2.500 2.500 0 100-5 2.500 2.500 0 000 5z",
+  internet: "M7 18a5 5 0 01-.5-10A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18M12 11v9M9 17l3 3 3-3",
+  usage: "M12 3a9 9 0 109 9h-9zM15 3.500A9 9 0 0120.500 9H15z",
+  doctor: "M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5",
+  print: "M7 9V3h10v6M7 18H4V9h16v9h-3M7 14h10v7H7z",
   router: "M3 14h18v6H3zM7 17h.01M11 17h.01M12 14v-3M8 8a6 6 0 018 0M5.500 5a10 10 0 0113 0",
   computer: "M4 5h16v11H4zM2 20h20M9 16v4M15 16v4",
   phone: "M8 2h8a1 1 0 011 1v18a1 1 0 01-1 1H8a1 1 0 01-1-1V3a1 1 0 011-1zM11 19h2",
@@ -261,6 +268,44 @@ const VIEWS = {
       el("strong", { textContent: r.signal_dbm + " dBm" })))), dataTable(d.rows, "Data table"));
     return out;
   },
+  traceroute: d => [tiles(tile("Hops", num(d.rows.length), "", "traceroute"), tile("Destination", d.address, "", "dns")),
+    panel("Path", el("ol", { className: "hops" }, d.rows.map(r => el("li", { className: r.address === "*" ? "silent" : "" },
+      el("b", { textContent: r.hop }), el("span", { textContent: r.address === "*" ? "No reply" : r.address }),
+      el("span", { textContent: r.ms == null ? "" : num(r.ms) + " ms" }))))),
+    panel("Time to each hop", barList(d.rows.filter(r => r.ms != null).map(r => ({ name: `${r.hop}. ${r.address}`, value: r.ms, text: num(r.ms) + " ms" })), "Hop times")),
+    findings(d.findings), dataTable(d.rows, "Data table")],
+  internet: d => [tiles(d.rows.map(r => tile(r.direction === "upload" ? "Upload" : "Download", num(r.Mbps), "Mbps", r.direction === "upload" ? "upload" : "download")),
+      tile("Request time", num(d.request_ms), "ms", "latency"), d.network_type && tile("Network", d.network_type.toUpperCase(), "", "cellular", "", d.operator)),
+    findings(d.findings), dataTable(d.rows, "Data table")],
+  cellular: d => {
+    const s = d.rows.find(r => r.serving === "yes"), power = s?.rsrp ?? s?.dbm;
+    const rated2 = (label, v, unit, good, fair) => { const g = v == null ? "" : v >= good ? "good" : v >= fair ? "warn" : "bad";
+      return tile(label, v == null ? "—" : num(v), v == null ? "" : unit, "cellular", g, v == null ? "Not reported" : WORD[g]); };
+    return [tiles(tile("Network", s?.type || "None", "", "cellular", "", d.operator),
+        rated2("Signal power", power, "dBm", -90, -105), rated2("Quality (RSRQ)", s?.rsrq, "dB", -10, -15), rated2("SINR", s?.sinr, "dB", 13, 0)),
+      findings(d.findings),
+      panel("Cells in range", d.rows.map(r => el("div", { className: "ap" }, signalBars((r.rsrp ?? r.dbm ?? -140) + 30),
+        el("div", {}, el("h3", { textContent: `${r.type}${r.serving === "yes" ? " (connected)" : ""}` }),
+          el("small", { textContent: [["Cell", r.cell_id], ["PCI", r.pci], ["Area", r.area_code], ["Band", r.band]].filter(x => x[1] != null).map(x => x.join(" ")).join(", ") })),
+        el("strong", { textContent: (r.rsrp ?? r.dbm ?? "—") + " dBm" })))),
+      dataTable(d.rows, "Data table")];
+  },
+  usage: d => {
+    const sum = k => d.rows.reduce((a, r) => a + r[k], 0);
+    return [tiles(tile("Downloading now", num(+sum("down_Mbps").toFixed(3)), "Mbps", "download"), tile("Uploading now", num(+sum("up_Mbps").toFixed(3)), "Mbps", "upload"),
+        tile("Received", bytes(sum("received_MB") * 1e6), "", "usage"), tile("Sent", bytes(sum("sent_MB") * 1e6), "", "usage")),
+      findings(d.findings),
+      panel("Total traffic per interface", barList(d.rows.slice(0, 10).map(r => ({ name: r.interface, value: r.received_MB + r.sent_MB, text: bytes((r.received_MB + r.sent_MB) * 1e6) })), "Data per interface")),
+      dataTable(d.rows, "Data table", true)];
+  },
+  coverage: d => [panel("Saved walk", trackPlot(d.rows), coverageLegend()), dataTable(d.rows, "Data table")],
+  doctor: d => {
+    const text = d.rows.map(r => `${r.status.toUpperCase()}  ${r.check}: ${r.detail}`).join("\n");
+    const copy = el("button", { type: "button" }, icon("pcap"), "Copy report"), box = el("textarea", { readOnly: true, rows: 10, value: text, ariaLabel: "Setup report" });
+    copy.onclick = async () => { box.select(); try { await navigator.clipboard.writeText(text); } catch { document.execCommand("copy"); } copy.replaceChildren(icon("good"), "Copied"); };
+    return [findings(d.findings), panel("Report to share when asking for help", box, el("p", { className: "row" }, copy),
+      el("p", { className: "hint", textContent: "It can include your local IP address. Remove anything private before sharing." }))];
+  },
   pcap: d => {
     const m = d.summary, top = d.rows.slice(0, 8), rest = d.rows.slice(8).reduce((a, r) => a + r.packets, 0);
     if (rest) top.push({ protocol: "Other", packets: rest });
@@ -270,6 +315,10 @@ const VIEWS = {
       tiles(tile("Packets", num(m.packets), "", "pcap"), tile("Data", bytes(m.bytes), "", "download"),
         tile("Duration", num(m.duration_s), "s", "history"), tile("Average rate", num(m.avg_mbps), m.avg_mbps == null ? "" : "Mbps", "speed")),
       findings(d.findings),
+      d.access_points?.length && panel("Wi-Fi access points in this capture", barList(d.access_points.map(a => ({ name: a.ssid, value: a.beacons || 1,
+        text: `ch ${a.channel ?? "?"}, ${a.security}${a.avg_signal_dbm == null ? "" : ", " + a.avg_signal_dbm + " dBm"}` })), "Access points by beacons")),
+      d.wifi_senders?.length && panel("Busiest Wi-Fi transmitters (frames)", barList(d.wifi_senders.map(r => ({ name: r.station, value: r.frames, text: num(r.frames) })), "Wi-Fi transmitters")),
+      dataTable(d.access_points, "Access point table"), dataTable(d.deauths, "Deauthentication and disassociation frames", true),
       panel(`Traffic over time, Mbps (${width} s per point)`, lineChart(bins.map(v => +v.toFixed(4)), "Traffic over time", "Mbps", i => i * width + " s", true)),
       panel("Packets by protocol", barList(top.map(r => ({ name: r.protocol, value: r.packets, text: num(r.packets) })), "Protocols")),
       d.talkers.length && panel("Top senders", barList(d.talkers.map(r => ({ name: r.source, value: r.bytes, text: bytes(r.bytes) })), "Top senders")),
@@ -304,35 +353,58 @@ async function task(button, status, message, fn) {
   const timer = setInterval(() => clock.textContent = Math.round((Date.now() - started) / 1000) + " s", 500);
   try { await fn(); status.replaceChildren(); }
   catch (e) { status.className = "status error"; status.replaceChildren(icon("bad"), el("span", { textContent: e.message })); }
-  finally { clearInterval(timer); busy = false; button.disabled = false; }
+  finally { clearInterval(timer); busy = false; button.disabled = !!(button.classList.contains("go") && button.closest(".page")?.querySelector(".platform")); }
 }
 
 /* ---------- Pages ---------- */
 const PAGES = {
   overview: { title: "Overview", ico: "home", group: "home", about: "Your latest results at a glance." },
   discovery: { title: "Devices", ico: "devices", group: "wired", about: "Find hosts on your subnet and spot new ones.", action: "Scan network",
-    fields: [["subnet", "Subnet", "192.168.1.0/24"], ["ports", "Check common ports", ["yes", "no"]]], hint: "Pings every address, reads the ARP table and compares with earlier scans." },
+    fields: [["subnet", "Subnet (CIDR)", ""], ["ports", "Check common ports", ["yes", "no"]]], hint: "Enter a subnet in CIDR notation. NetLab detects it automatically when possible; otherwise, enter it manually. Pings every address, reads the ARP table and compares with earlier scans." },
   latency: { title: "Latency", ico: "latency", group: "wired", about: "Delay, jitter and packet loss to any host.", action: "Test latency",
     fields: [["host", "Host", "1.1.1.1"], ["count", "Probes", "20"], ["method", "Method", ["ping", "tcp"]], ["port", "TCP port", "443"]], hint: "Use the tcp method if ping is blocked." },
   dns: { title: "DNS", ico: "dns", group: "wired", about: "Time name lookups through your system resolver.", action: "Test lookup", fields: [["host", "Name", "example.com"]] },
+  traceroute: { title: "Traceroute", ico: "traceroute", group: "wired", about: "See each router between you and a host.", action: "Trace route",
+    fields: [["host", "Host", "1.1.1.1"], ["max_hops", "Maximum hops", "30"]], hint: "Can take a minute or two when routers stay silent." },
   throughput: { title: "Speed", ico: "speed", group: "wired", about: "Upload and download between two NetLab devices.", action: "Test speed",
-    fields: [["host", "Server IP", ""], ["port", "Port", "5301"], ["seconds", "Seconds per direction", "5"]], hint: "First run 'python run.py --throughput-server' on the other device." },
+    fields: [["host", "Other device's IP", ""], ["port", "Port", "5301"], ["seconds", "Seconds per direction", "5"]],
+    hint: "Start the receiver on the other device first. For your internet connection, use Internet speed.", extra: receiverPanel },
   snmp: { title: "SNMP", ico: "snmp", group: "wired", about: "Traffic and errors on switch and router ports.", action: "Read interfaces",
-    fields: [["host", "Device IP", ""], ["community", "Community (v2c)", "", "password"], ["seconds", "Interval seconds", "10"]], hint: "Read-only. SNMP v2c sends the community in clear text. It is not saved in results." },
+    fields: [["host", "Device IP", ""], ["version", "SNMP version", ["2c", "3"]], ["community", "Community", "", "password", "2c"],
+      ["user", "User name", "", "text", "3"], ["auth_protocol", "Authentication", ["SHA", "SHA256", "MD5"], null, "3"],
+      ["auth_password", "Authentication password", "", "password", "3"], ["priv_password", "Privacy password (AES-128)", "", "password", "3"],
+      ["seconds", "Interval seconds", "10"]], hint: "Read-only. Passwords are not saved in results. Leave both v3 passwords blank for no authentication." },
   pcap: { title: "Packets", ico: "pcap", group: "wired", about: "Open a capture file and see what is wrong.", custom: pcapPage },
-  capture: { title: "Capture", ico: "capture", group: "wired", about: "Record live traffic. Linux with root only.", action: "Start capture",
+  capture: { title: "Capture", ico: "capture", group: "wired", about: "Record live traffic on Linux (root) or Windows (administrator).", action: "Start capture",
     fields: [["interface", "Interface (blank for all)", ""], ["seconds", "Seconds", "10"]] },
   wifi: { title: "Wi-Fi", ico: "wifi", group: "wifi", about: "Nearby networks, signal strength and channel choice.", action: "Scan Wi-Fi", fields: [] },
   survey: { title: "Heatmap", ico: "survey", group: "wifi", about: "Map signal strength across a floor plan.", custom: surveyPage },
-  history: { title: "History", ico: "history", group: "data", about: "Every saved run, ready to reopen or export.", custom: historyPage },
+  cellular: { title: "Signal", ico: "cellular", group: "mobile", about: "Mobile network type, signal strength and cells in range.", action: "Read signal", fields: [],
+    hint: "Android only. Needs Termux:API with Phone and Location permission.", android: true },
+  coverage: { title: "Coverage", ico: "coverage", group: "mobile", about: "Record mobile signal along a walk or ride.", custom: coveragePage },
+  internet: { title: "Internet speed", ico: "internet", group: "mobile", about: "Download and upload speed of your current internet connection.", action: "Test internet speed",
+    fields: [["limit_mb", "Data limit, MB", "25"], ["seconds", "Seconds per direction", "8"]], hint: "Sends test traffic to speed.cloudflare.com. It counts against your data plan, up to about the limit you set." },
+  usage: { title: "Data usage", ico: "usage", group: "mobile", about: "Traffic counted by this device's network interfaces.", action: "Measure usage",
+    fields: [["seconds", "Seconds to watch", "10"]], hint: "Windows and Linux. Most Android phones block these counters without root." },
+  history: { title: "History", ico: "history", group: "data", about: "Every saved run, ready to reopen, export or print.", custom: historyPage },
+  doctor: { title: "Setup check", ico: "doctor", group: "help", about: "Find out what works on this device and how to fix the rest.", action: "Check this device", fields: [], noLabel: true,
+    hint: "Takes up to a minute. Nothing from this check is saved." },
 };
 function formPage(kind, page) {
   const inputs = {}, status = el("div", { className: "status", role: "status" }), out = el("div", { className: "out" });
   out.append(empty(page.ico, "No results yet", `Set the options and choose “${page.action}”.`));
-  const fields = [...page.fields, ["label", "Label for your research log", ""]].map(([key, label, def, type]) => {
-    inputs[key] = Array.isArray(def) ? el("select", {}, def.map(v => el("option", { textContent: v }))) : el("input", { value: def, type: type || "text", name: key });
-    return el("label", {}, label, inputs[key]);
+  const conditional = [];
+  const specs = page.noLabel ? page.fields : [...page.fields, ["label", "Label for your research log", ""]];
+  const fields = specs.map(([key, label, def, type, version]) => {
+    inputs[key] = Array.isArray(def) ? el("select", { name: key }, def.map(v => el("option", { textContent: v }))) : el("input", { value: def, type: type || "text", name: key });
+    const node = el("label", {}, label, inputs[key]);
+    if (version) conditional.push([node, version]);
+    return node;
   });
+  if (inputs.version) {
+    const update = () => conditional.forEach(([node, v]) => node.hidden = v !== inputs.version.value);
+    inputs.version.onchange = update; update();
+  }
   const button = el("button", { className: "go", type: "submit" }, icon("run"), page.action);
   const form = el("form", { className: "form" }, fields, button);
   form.onsubmit = e => {
@@ -343,7 +415,8 @@ function formPage(kind, page) {
       out.replaceChildren(); out.replaceChildren(...render(kind, await post("/api/" + kind, p)));
     });
   };
-  return [el("div", { className: "panel controls" }, form, page.hint && el("p", { className: "hint", textContent: page.hint })), status, out];
+  return [el("div", { className: "panel controls" }, form, page.hint && el("p", { className: "hint", textContent: page.hint })),
+    page.extra && page.extra(), status, out].filter(Boolean);
 }
 function dropZone(text, accept, onFile) {
   const input = el("input", { type: "file", accept }), name = el("strong", { textContent: text });
@@ -364,6 +437,97 @@ function pcapPage() {
   });
   return [el("div", { className: "panel controls" }, dropZone("Capture file (.pcap or .pcapng)", ".pcap,.pcapng,.cap", f => { file = f; button.disabled = busy; }),
     el("p", { className: "hint", textContent: "Works with Wireshark, tcpdump, Windows pktmon and PCAPdroid files up to 100 MB." }), el("p", { className: "row hint" }, button)), status, out];
+}
+function receiverPanel() {
+  const status = el("div", { className: "status", role: "status" });
+  const text = el("p", { textContent: "Make this device the far end of a speed test." });
+  const button = el("button", { type: "button" }, icon("download"), "Start receiver");
+  let running = false;
+
+  const show = r => {
+    running = r.running;
+    text.textContent = running
+      ? `Listening on ${r.ip}:${r.port}. On the other device, enter this IP address and port. This receiver is bound only to the detected network interface. Stops automatically after 10 minutes. Use only on a trusted network.`
+      : (r.subnet_note
+          ? `${r.subnet_note} The receiver is not running.`
+          : "Make this device the far end of a speed test.");
+
+    button.replaceChildren(
+      icon(running ? "bad" : "download"),
+      running ? "Stop receiver" : "Start receiver"
+    );
+  };
+
+  button.onclick = () => task(
+    button,
+    status,
+    "Working.",
+    async () => show(await post("/api/receiver", {
+      command: running ? "stop" : "start"
+    }))
+  );
+
+  post("/api/receiver", {}).then(show).catch(() => {});
+  return panel("Receive a test here", text, el("p", { className: "row" }, button), status);
+}
+/* Walk plot: positions in metres from the first point, coloured by signal power. */
+const strength = p => p.rsrp ?? p.dbm;
+const coverageColor = p => strength(p) == null ? "#999" : heat((strength(p) + 120) / 50 * 40 - 85);
+const coverageLegend = () => el("div", { className: "row hint" }, "-120 dBm, weak", el("div", { className: "ramp" }), "-70 dBm, strong. North is up. No background map.");
+function trackPlot(points) {
+  return chart(380, "Signal strength along the route", (s, w, h) => {
+    const good = points.filter(p => p.lat != null && p.lon != null);
+    if (!good.length) { s.append(svg("text", { x: w / 2, y: h / 2, "text-anchor": "middle" }, "No points yet")); return; }
+    const lat0 = good[0].lat, lon0 = good[0].lon, k = 111320;
+    const xy = good.map(p => [(p.lon - lon0) * k * Math.cos(lat0 * Math.PI / 180), (p.lat - lat0) * k]);
+    const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const scale = Math.min((w - 60) / Math.max(maxX - minX, 20), (h - 60) / Math.max(maxY - minY, 20));
+    const X = v => w / 2 + (v - (minX + maxX) / 2) * scale, Y = v => h / 2 - (v - (minY + maxY) / 2) * scale;
+    s.append(svg("path", { d: "M" + xy.map(([x, y]) => `${X(x)},${Y(y)}`).join("L"), fill: "none", class: "grid", "stroke-width": 2 }));
+    good.forEach((p, i) => s.append(tip(svg("circle", { cx: X(xs[i]), cy: Y(ys[i]), r: 8, fill: coverageColor(p), stroke: "var(--ink)", "stroke-width": 1 }),
+      `${p.type || "No cell"}, ${strength(p) ?? "—"} dBm\n${p.time || ""}\nLocation accuracy ${p.accuracy_m ?? "?"} m`)));
+    const metres = niceMax(80 / scale);
+    s.append(svg("path", { d: `M12,${h - 14}h${metres * scale}`, stroke: "var(--ink)", "stroke-width": 3 }), svg("text", { x: 12, y: h - 22 }, metres + " m"));
+  });
+}
+function saveFile(name, text, type) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+function coveragePage() {
+  let points = [], recording = false, unsaved = false;
+  const status = el("div", { className: "status", role: "status" }), plot = el("div");
+  const provider = el("select", { name: "provider" }, el("option", { textContent: "gps" }), el("option", { textContent: "network" }));
+  const every = el("input", { type: "number", value: 5, min: 2, name: "every" }), label = el("input", { name: "label", placeholder: "For example, campus walk" });
+  const start = el("button", { className: "go", type: "button" }, icon("run"), "Start recording"), save = el("button", { type: "button" }, icon("download"), "Save walk");
+  const geo = el("button", { type: "button" }, icon("coverage"), "Download GeoJSON"), clear = el("button", { type: "button" }, "Clear");
+  const draw = () => plot.replaceChildren(trackPlot(points));
+  const say = (text, error) => { status.className = "status" + (error ? " error" : ""); status.replaceChildren(error ? icon("bad") : "", el("span", { textContent: text })); };
+  const label2 = on => start.replaceChildren(icon(on ? "bad" : "run"), on ? "Stop recording" : "Start recording");
+  start.onclick = async () => {
+    if (recording) { recording = false; label2(false); say(`Stopped with ${points.length} point(s). Save the walk to keep it.`); return; }
+    recording = true; label2(true); let failures = 0;
+    while (recording) {
+      say(`Measuring point ${points.length + 1}. Keep this screen open.`);
+      try { const p = await post("/api/coverage_sample", { provider: provider.value }); if (!recording) break; points.push(p); unsaved = true; failures = 0; draw(); }
+      catch (e) { say(e.message, true); if (++failures >= 3) { recording = false; label2(false); break; } }
+      await new Promise(r => setTimeout(r, Math.max(2, +every.value || 5) * 1000));
+    }
+  };
+  save.onclick = () => task(save, status, "Saving.", async () => {
+    if (!points.length) throw Error("Record at least one point first.");
+    await post("/api/coverage", { label: label.value, rows: points }); unsaved = false; setTimeout(() => say("Saved. Export it from History."));
+  });
+  geo.onclick = () => points.length ? saveFile("netlab-coverage.geojson", JSON.stringify({ type: "FeatureCollection",
+    features: points.map(({ lat, lon, ...properties }) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties })) }), "application/geo+json") : say("Record at least one point first.", true);
+  clear.onclick = () => { if (!unsaved || confirm("Discard the unsaved points?")) { points = []; unsaved = false; draw(); status.replaceChildren(); status.className = "status"; } };
+  addEventListener("beforeunload", e => { if (unsaved) e.preventDefault(); });
+  draw();
+  return [el("div", { className: "panel controls" }, el("div", { className: "form" }, el("label", {}, "Location source", provider), el("label", {}, "Seconds between points", every), el("label", {}, "Label", label), start),
+    el("p", { className: "row hint" }, save, geo, clear),
+    el("p", { className: "hint", textContent: "Android only. Use gps outdoors and network indoors. Each GPS point can take several seconds." })),
+    status, el("div", { className: "panel" }, plot, coverageLegend())];
 }
 /* Heatmap: one hue, darker means stronger (readable with colour-vision differences). */
 const STOPS = [[205, 226, 251], [110, 168, 234], [42, 120, 214], [13, 54, 107]];
@@ -395,10 +559,17 @@ function drawHeat(c, img, points) {
 function surveyPage() {
   let img = null, points = [];
   const status = el("div", { className: "status", role: "status" });
-  const ssid = el("input", { placeholder: "Exact Wi-Fi name", name: "ssid" }), manual = el("input", { placeholder: "Blank to scan", type: "number", name: "manual" });
+  const names = el("datalist", { id: "ssids" }), find = el("button", { type: "button" }, icon("wifi"), "Find networks");
+  const ssid = el("input", { placeholder: "Choose or type a name", name: "ssid" }), manual = el("input", { placeholder: "Blank to scan", type: "number", name: "manual" });
   const label = el("input", { placeholder: "For example, Floor 2", name: "label" }), count = el("span", { className: "chip" });
   const c = el("canvas", { className: "plan", width: 900, height: 550 }), save = el("button", { className: "go" }, icon("download"), "Save survey"), undo = el("button", {}, "Undo point");
   const draw = () => { drawHeat(c, img, points); count.textContent = points.length + " point(s)"; };
+  ssid.setAttribute("list", "ssids");
+  find.onclick = () => task(find, status, "Scanning.", async () => {
+    const d = await post("/api/wifi", { label: "survey sample" }), list = [...new Set(d.rows.map(a => a.ssid))];
+    names.replaceChildren(...list.map(v => el("option", { value: v })));
+    if (!ssid.value && list.length) ssid.value = list[0];
+  });
   const zone = dropZone("Floor plan image", "image/*", f => {
     const i = new Image(); i.onload = () => { img = i; points = []; c.height = Math.round(c.width * i.height / i.width); draw(); }; i.src = URL.createObjectURL(f);
   });
@@ -408,8 +579,9 @@ function surveyPage() {
       let dbm = manual.value === "" ? null : Number(manual.value), bssid = "";
       if (dbm === null) {
         if (!ssid.value) throw Error("Enter the Wi-Fi name, or type a dBm value.");
-        const d = await post("/api/wifi", { label: "survey sample" }), hit = d.rows.find(a => a.ssid === ssid.value);
-        if (!hit) throw Error("That network was not seen here."); dbm = hit.signal_dbm; bssid = hit.bssid;
+        const wanted = ssid.value.trim().toLowerCase();
+        const d = await post("/api/wifi", { label: "survey sample" }), hit = d.rows.find(a => a.ssid.toLowerCase() === wanted);
+        if (!hit) throw Error("That network was not seen here. Visible now: " + ([...new Set(d.rows.map(a => a.ssid))].slice(0, 8).join(", ") || "none")); dbm = hit.signal_dbm; bssid = hit.bssid;
       }
       points.push({ x: +x.toFixed(4), y: +y.toFixed(4), dbm, ssid: ssid.value, bssid }); draw();
     });
@@ -420,30 +592,146 @@ function surveyPage() {
     await post("/api/survey", { label: label.value, rows: points }); count.textContent = "Saved. Export it from History.";
   });
   draw();
-  return [el("div", { className: "panel controls" }, zone, el("p", { className: "hint", textContent: "Stand at a spot, then tap that spot on the plan. Colours between points are estimates." }),
-    el("div", { className: "form" }, el("label", {}, "Wi-Fi name (SSID)", ssid), el("label", {}, "Manual dBm", manual), el("label", {}, "Label", label), undo, save)),
+  return [el("div", { className: "panel controls" }, zone, el("p", { className: "hint", textContent: "Stand at a spot, then tap that spot on the plan. Colours between points are estimates. Android limits how often apps may scan; if values never change, turn off 'Wi-Fi scan throttling' in Developer options." }),
+    el("div", { className: "form" }, el("label", {}, "Wi-Fi name (SSID)", ssid), find, el("label", {}, "Manual dBm", manual), el("label", {}, "Label", label), undo, save), names),
     status, el("div", { className: "panel" }, el("div", { className: "row" }, count, heatLegend()), el("p", {}, " "), c)];
 }
 function historyPage() {
-  const status = el("div", { className: "status", role: "status" }), list = el("div", { className: "out" }), out = el("div", { className: "out" });
+  const status = el("div", { className: "status", role: "status" }), list = el("div", { className: "out noprint" }), out = el("div", { className: "out" });
   api("/api/history").then(rows => {
     if (!rows.length) return list.replaceChildren(empty("history", "Nothing saved yet", "Run any test and it appears here."));
-    const kinds = [...new Set(rows.map(r => r.kind))], title = k => k === "throughput" ? "Speed" : PAGES[k]?.title || k;
-    list.replaceChildren(panel("Export all runs as CSV", el("div", { className: "row" }, kinds.map(k => {
+    const kinds = [...new Set(rows.map(r => r.kind))], title = k => PAGES[k]?.title || k;
+    const report = el("button", { type: "button" }, icon("print"), "Print latest results as a report");
+    report.onclick = () => task(report, status, "Building the report.", async () => {
+      const parts = [el("div", { className: "panel" }, el("h2", { textContent: "NetLab report" }),
+        el("p", { textContent: `Created ${new Date().toLocaleString()} with NetLab ${info.version || ""}. Latest saved run of each test.` }))];
+      for (const kind of kinds) {
+        const run = rows.find(r => r.kind === kind);
+        parts.push(el("h2", { textContent: `${title(kind)}, ${run.ts.replace("T", " ").slice(0, 19)}${run.label ? ", " + run.label : ""}` }),
+          ...render(kind, (await api("/api/run?id=" + run.id)).data));
+      }
+      out.replaceChildren(...parts); printSoon();
+    });
+    list.replaceChildren(panel("Report", el("p", { className: "hint", textContent: "Choose 'Save as PDF' in the print window. Open one run below to print only that." }), el("p", { className: "row" }, report)), panel("Export all runs as CSV", el("div", { className: "row" }, kinds.map(k => {
         const b = el("button", {}, icon("download"), title(k)); b.onclick = () => location.assign("/api/export?kind=" + k); return b; }))),
       panel("Saved runs", el("ul", { className: "runs" }, rows.map(r => {
         const b = el("button", {}, "Open");
-        b.onclick = () => task(b, status, "Loading.", async () => { out.replaceChildren(...render(r.kind, (await api("/api/run?id=" + r.id)).data)); out.scrollIntoView(); });
-        return el("li", {}, icon(PAGES[r.kind]?.ico || (r.kind === "throughput" ? "speed" : "unknown")),
+        b.onclick = () => task(b, status, "Loading.", async () => {
+          const print = el("button", { type: "button", className: "noprint" }, icon("print"), "Print this result"); print.onclick = printSoon;
+          out.replaceChildren(el("h2", { textContent: `${title(r.kind)}, ${r.ts.replace("T", " ").slice(0, 19)}${r.label ? ", " + r.label : ""}` }), print,
+            ...render(r.kind, (await api("/api/run?id=" + r.id)).data)); out.scrollIntoView(); });
+        return el("li", {}, icon(PAGES[r.kind]?.ico),
           el("div", {}, el("strong", { textContent: title(r.kind) + (r.label ? ": " + r.label : "") }), el("small", { textContent: r.ts.replace("T", " ").slice(0, 19) })), b);
       }))));
   }).catch(e => { status.className = "status error"; status.textContent = e.message; });
   return [list, status, out];
 }
 let info = {};
+// Wait for charts to lay out, then open the print window.
+const printSoon = () => setTimeout(() => window.print(), 400);
+addEventListener("beforeprint", () => document.querySelectorAll("#page-history details").forEach(d => d.open = true));
+let capabilityRequest = null;
+let capabilityData = null;
+let capabilityError = null;
+
+function renderCapabilityList(data) {
+  const labels = {
+    available: ["Available", "good"],
+    permission_required: ["Permission required", "warn"],
+    limited: ["Limited", "info"],
+    unsupported: ["Unsupported", "bad"],
+    unavailable: ["Temporarily unavailable", "warn"]
+  };
+
+  const rows = Array.isArray(data.capabilities) ? data.capabilities : [];
+
+  return el("div", {},
+    el("p", {
+      className: "hint",
+      textContent: "Detected on " + (data.platform || "this device") +
+        ". These checks identify prerequisites; they do not guarantee that every operation will succeed."
+    }),
+    el("div", { className: "capability-grid" },
+      rows.map(item => {
+        const state = labels[item.status] || ["Unknown status", "info"];
+        const details = [
+          item.reason,
+          ...(item.requirements || []).map(x => "Requires: " + x),
+          ...(item.limitations || []).map(x => "Limitation: " + x)
+        ].filter(Boolean).join(" ");
+
+        return el("article", { className: "capability-item" },
+          el("div", { className: "capability-head" },
+            el("strong", { textContent: item.name || item.id || "Unknown capability" }),
+            el("span", {
+              className: "capability-status " + state[1],
+              textContent: state[0]
+            })
+          ),
+          details && el("p", {
+            className: "capability-detail",
+            textContent: details
+          })
+        );
+      })
+    )
+  );
+}
+
+function deviceCapabilitiesPanel() {
+  const loading = el("p", {
+    className: "hint",
+    textContent: "Checking this device's capabilities..."
+  });
+
+  const box = panel("Device capabilities", loading);
+
+  if (capabilityData) {
+    loading.replaceWith(renderCapabilityList(capabilityData));
+    return box;
+  }
+
+  if (capabilityError) {
+    loading.replaceWith(el("p", {
+      className: "hint capability-error",
+      textContent: "Could not load device capabilities: " + capabilityError.message
+    }));
+    return box;
+  }
+
+  if (!capabilityRequest) {
+    capabilityRequest = api("/api/capabilities").then(
+      data => {
+        capabilityData = data;
+        return data;
+      },
+      error => {
+        capabilityError = error;
+        return null;
+      }
+    );
+  }
+
+  capabilityRequest.then(data => {
+    if (!loading.isConnected) return;
+
+    loading.replaceWith(data
+      ? renderCapabilityList(data)
+      : el("p", {
+          className: "hint capability-error",
+          textContent: "Could not load device capabilities: " +
+            (capabilityError?.message || "Unknown error")
+        })
+    );
+  });
+
+  return box;
+}
 function overviewPage() {
   const body = el("div", { className: "out" });
-  const quick = el("div", { className: "quick" }, [["discovery", "Find devices"], ["latency", "Check latency"], ["wifi", "Scan Wi-Fi"], ["pcap", "Open a capture"]].map(([k, text]) => {
+  const shortcuts = [["discovery", "Find devices"], ["latency", "Check latency"], ["wifi", "Scan Wi-Fi"],
+    info.platform === "android" ? ["cellular", "Check mobile signal"] : ["pcap", "Open a capture"], ["internet", "Test internet speed"], ["doctor", "Something not working?"]];
+  const quick = el("div", { className: "quick" }, shortcuts.map(([k, text]) => {
     const b = el("button", { className: PAGES[k].group }, icon(PAGES[k].ico), el("strong", { textContent: text }), el("small", { textContent: PAGES[k].about }));
     b.onclick = () => go(k); return b;
   }));
@@ -462,7 +750,7 @@ function overviewPage() {
       tile("This device", meta.ip || "No network", "", "computer", "", meta.subnet),
       tile("Latency", m ? num(m.avg_ms) : "—", m?.avg_ms != null ? "ms" : "", "latency", m ? ["bad", "warn", "good"].find(g => [grade(m.avg_ms, 50, 150), grade(m.loss_pct, .001, 2.5)].includes(g)) : "", lat ? `${lat.data.host}, ${m.loss_pct}% loss` : "Not run yet"),
       tile("Wi-Fi radios", wf ? num(wf.data.rows.length) : "—", "", "wifi", "", when(wf)),
-      tile("Last capture", cap ? num(cap.data.summary.packets) : "—", cap ? "packets" : "", "pcap", "", when(cap))));
+      tile("Last capture", cap ? num(cap.data.summary.packets) : "—", cap ? "packets" : "", "pcap", "", when(cap))), deviceCapabilitiesPanel());
   })().catch(e => body.replaceChildren(empty("bad", "Could not load the overview", e.message)));
   return [body, quick];
 }
@@ -481,14 +769,43 @@ function go(key) {
     $("#pages").append(built[key]);
     if (!page.custom) built[key].append(...formPage(key, page));
     else if (key !== "overview" && key !== "history") built[key].append(...page.custom());
-    if (key === "discovery" && info.subnet) built[key].querySelector("[name=subnet]").value = info.subnet;
+    applyInfo();
   }
   if (key === "overview" || key === "history") built[key].replaceChildren(built[key].firstChild, ...page.custom());
   for (const [k, s] of Object.entries(built)) s.hidden = k !== key;
   $("#tip").hidden = true; scrollTo(0, 0);
 }
+/* Fill in details of this device, and say up front when something cannot work here. */
+function applyInfo() {
+  if (!info.version) return;
+  const subnet = $("#page-discovery [name=subnet]");
+  if (subnet && !subnet.dataset.filled) {
+    if (info.subnet) {
+      subnet.value = info.subnet;
+      subnet.dataset.filled = "1";
+    } else {
+      subnet.placeholder = "e.g. 192.168.1.0/24";
+      subnet.dataset.filled = "1";
+      const note = el("p", {
+        className: "hint",
+        textContent: info.subnet_note || "Subnet detection unavailable. Enter your subnet manually in CIDR notation."
+      });
+      subnet.parentElement.after(note);
+    }
+  }
+  for (const [key, page] of Object.entries(PAGES)) {
+    const section = built[key];
+    if (!section || section.querySelector(".platform")) continue;
+    let note = "";
+    if (key === "capture" && !info.capture) note = info.capture_note;
+    if ((page.android || key === "coverage") && info.platform !== "android") note = "This needs an Android phone running NetLab in Termux. It cannot work on this computer.";
+    if (!note) continue;
+    section.children[0].after(el("div", { className: "panel platform" }, icon("info"), el("p", { textContent: note })));
+    section.querySelectorAll(".go").forEach(b => b.disabled = true);
+  }
+}
 let group = "";
-const GROUPS = { wired: "Wired", wifi: "Wireless", data: "Research data" };
+const GROUPS = { wired: "Wired", wifi: "Wi-Fi", mobile: "Mobile", data: "Research data", help: "Help" };
 for (const [key, page] of Object.entries(PAGES)) {
   if (page.group !== group && GROUPS[page.group]) $("#nav").append(el("div", { className: "group " + page.group, textContent: GROUPS[page.group] }));
   group = page.group;
@@ -506,4 +823,4 @@ let theme = ["light", "dark"].includes(store.get()) ? store.get() : "auto";
 setTheme(theme);
 $("#theme").onclick = () => { theme = { auto: "light", light: "dark", dark: "auto" }[theme]; setTheme(theme); };
 go("overview");
-api("/api/info").then(i => { info = i; $("#ver").textContent = "v" + i.version; const f = $("#page-discovery [name=subnet]"); if (f) f.value = i.subnet; }).catch(() => {});
+api("/api/info").then(i => { info = i; $("#ver").textContent = "v" + i.version; applyInfo(); if (!built.overview.hidden) go("overview"); }).catch(() => {});

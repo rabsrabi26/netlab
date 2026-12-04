@@ -1,5 +1,6 @@
 import json, re
-from .common import run, finding, IS_WINDOWS, IS_ANDROID
+from . import winwlan
+from .common import run, finding, termux, IS_WINDOWS, IS_ANDROID
 
 def freq_to_channel(f):
     if f == 2484: return 14
@@ -47,6 +48,9 @@ def parse_netsh(text):
         if not sep:
             continue
         key, val = key.strip(), val.strip()
+        key = {"Canal": "Channel", "Kanal": "Channel", "Se\u00f1al": "Signal", "Sinal": "Signal"}.get(key, key)
+        if cur is not None and "q" not in cur and re.fullmatch(r"\d{1,3}%", val):
+            key = "Signal"  # the first percentage after a BSSID is its signal, in any language
         if re.fullmatch(r"SSID \d+", key):
             flush(); cur, ssid, auth = None, val, ""
         elif key == "Authentication":
@@ -60,31 +64,50 @@ def parse_netsh(text):
     flush()
     return rows
 
-def parse_termux(text):
-    data = json.loads(text)
+def parse_termux(data):
+    if isinstance(data, str):
+        data = json.loads(data)
     if isinstance(data, dict):
         raise ValueError(data.get("API_ERROR") or data.get("error") or "Termux:API returned an error.")
     rows = []
     for d in data:
+        d = {k.lower(): v for k, v in d.items()}
+        if not d.get("frequency_mhz"):
+            continue
         width = re.search(r"\d+", str(d.get("channel_bandwidth_mhz", "")))
         rows.append(ap(d.get("ssid", ""), d.get("bssid", ""), int(d["frequency_mhz"]), d["rssi"],
-                       d.get("capabilities", "unknown"), int(width.group()) if width else None))
+                       d.get("capabilities") or "unknown", int(width.group()) if width else None))
     return rows
+
+def windows_scan():
+    try:
+        return [ap(r["ssid"], r["bssid"], r["freq"], r["dbm"], r["security"], r["width"]) for r in winwlan.scan()]
+    except PermissionError as e:
+        raise ValueError(str(e))
+    except (OSError, AttributeError):
+        pass  # fall back to netsh
+    code, out = run(["netsh", "wlan", "show", "networks", "mode=bssid"], 40)
+    if code != 0:
+        raise ValueError(f"Wi-Fi scan failed: {' '.join(out.split())[:300]} Check that Wi-Fi is on and that "
+                         "Location services are enabled in Windows privacy settings.")
+    return parse_netsh(out)
 
 def raw_scan():
     if IS_ANDROID:
-        cmd, parse = ["termux-wifi-scaninfo"], parse_termux
+        rows = parse_termux(termux("termux-wifi-scaninfo"))
+        if not rows:
+            raise ValueError("Android returned no networks. Turn on Wi-Fi and Location, give Termux:API the "
+                             "Location permission, wait 30 seconds and scan again.")
     elif IS_WINDOWS:
-        cmd, parse = ["netsh", "wlan", "show", "networks", "mode=bssid"], parse_netsh
+        rows = windows_scan()
     else:
-        cmd = ["nmcli", "-t", "-f", "SSID,BSSID,FREQ,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes"]
-        parse = parse_nmcli
-    code, out = run(cmd, 40)
-    if code != 0:
-        hint = {True: "Install the Termux:API app, run 'pkg install termux-api', and allow Location."}.get(
-            IS_ANDROID, "Check that Wi-Fi is on. Windows 11 also needs Location services enabled; Linux needs NetworkManager.")
-        raise ValueError(f"Wi-Fi scan failed: {out.strip()[:300]} | {hint}")
-    return sorted(parse(out), key=lambda r: -r["signal_dbm"])
+        code, out = run(["nmcli", "-t", "-f", "SSID,BSSID,FREQ,SIGNAL,SECURITY", "device", "wifi", "list",
+                         "--rescan", "yes"], 40)
+        if code != 0:
+            raise ValueError(f"Wi-Fi scan failed: {' '.join(out.split())[:300]} Linux needs NetworkManager (nmcli) "
+                             "and Wi-Fi switched on.")
+        rows = parse_nmcli(out)
+    return sorted(rows, key=lambda r: -r["signal_dbm"])
 
 CANDIDATES = {"2.4": [1, 6, 11], "5": [36, 40, 44, 48, 149, 153, 157, 161],
               "6": [5, 21, 37, 53, 69, 85]}
@@ -118,7 +141,7 @@ def analyse(rows):
                                        f"({best['overlapping_aps']} overlapping AP(s))."))
     for r in rows:
         sec = r["security"].upper()
-        if sec == "OPEN" or sec == "[ESS]":
+        if sec == "OPEN" or (sec.startswith("[") and not re.search("WPA|RSN|WEP|SAE|EAP|OWE", sec)):
             out.append(finding("warn", f"'{r['ssid']}' ({r['bssid']}) is open (no password)."))
         elif "WEP" in sec:
             out.append(finding("bad", f"'{r['ssid']}' uses WEP, which is broken."))
