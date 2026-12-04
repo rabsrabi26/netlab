@@ -4,6 +4,8 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-04
+
 ### Fixed (phone test)
 - Clear instructions when Termux:API is the Google Play placeholder.
 - Long text in findings no longer pushes the page wider than a phone screen.
@@ -16,9 +18,10 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 - Automated tests on Linux and Windows through GitHub Actions.
 
 ### Fixed
+- Throughput receiver binds to the detected LAN interface, limits concurrent clients and transfer size, and closes active connections when stopped.
 - Windows: speed test receiver failing on socket reads; a second NetLab could share the same port;
   Wi-Fi scan now requests a fresh scan with real dBm and no longer depends on English output.
-- Devices that ignore ping are also looked for over TCP; wrong local subnet in some setups.
+- Devices that ignore ping are also looked for over TCP; subnet detection now uses the actual interface prefix and never guesses a network.
 - Android: no scan of the mobile carrier network when Wi-Fi is off; clearer Termux:API errors.
 - Clearer errors for refused SNMP and speed test connections.
 - Heatmap lists visible networks and matches names regardless of letter case.
