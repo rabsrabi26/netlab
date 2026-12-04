@@ -4,6 +4,10 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed (phone test)
+- Clear instructions when Termux:API is the Google Play placeholder.
+- Long text in findings no longer pushes the page wider than a phone screen.
+
 ### Added
 - Mobile pages: cellular signal, GPS coverage walk, internet speed test and data usage.
 - Traceroute, SNMPv3, 802.11 monitor-mode capture analysis and printable reports.

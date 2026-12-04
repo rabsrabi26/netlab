@@ -373,5 +373,12 @@ class Server(unittest.TestCase):
             self.assertEqual(len(json.loads(call("/api/history"))), 1)  # receiver status is not saved
             srv.shutdown(); srv.server_close()
 
+class PlayStore(unittest.TestCase):
+    def test_placeholder_message(self):
+        stub = "Termux:API is not yet available on Google Play - see https://github.com/termux-play-store/termux-apps/issues/29"
+        with mock.patch.object(common, "IS_ANDROID", True), mock.patch.object(common.shutil, "which", return_value="x"), \
+             mock.patch.object(common, "run", return_value=(0, stub)):
+            self.assertRaisesRegex(ValueError, "F-Droid", common.termux, "termux-wifi-scaninfo")
+
 if __name__ == "__main__":
     unittest.main()
