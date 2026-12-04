@@ -23,20 +23,32 @@ def enc_oid(oid):
     return tlv(6, bytes(out))
 
 def dec_oid(b):
-    nums, n = [], 0
+    if not b:
+        raise ValueError("Empty SNMP object identifier.")
+    nums, n, pending = [], 0, False
     for x in b:
+        pending = bool(x & 128)
         n = (n << 7) | (x & 127)
-        if not x & 128:
-            nums.append(n); n = 0
-    first = min(nums[0] // 40, 2)
-    return ".".join(map(str, [first, nums[0] - 40 * first] + nums[1:]))
+        if not pending:
+            nums.append(n)
+            n = 0
+    if pending or not nums:
+        raise ValueError("Malformed SNMP object identifier.")
+    first = 0 if nums[0] < 40 else 1 if nums[0] < 80 else 2
+    second = nums[0] - first * 40
+    return ".".join(map(str, [first, second] + nums[1:]))
 
 def read_tlv(b, i):
+    if i < 0 or i + 2 > len(b):
+        raise ValueError("Truncated SNMP packet.")
     tag, n = b[i], b[i + 1]
     i += 2
     if n & 128:
         k = n & 127
-        n = int.from_bytes(b[i:i + k], "big"); i += k
+        if k == 0 or k > 4 or i + k > len(b):
+            raise ValueError("Invalid SNMP length field.")
+        n = int.from_bytes(b[i:i + k], "big")
+        i += k
     if i + n > len(b):
         raise ValueError("Truncated SNMP packet.")
     return tag, b[i:i + n], i + n
@@ -53,24 +65,40 @@ def request(community, rid, oid):
     return tlv(0x30, enc_int(1) + tlv(4, community.encode()) + pdu)
 
 def parse_pdu(body):
-    """Returns (request id, error status, oid, value tag, value) of the first variable binding."""
-    rid, err, _, binds = [v for _, v in items(body)]
-    _, bind = next(items(binds))
-    (_, oid), (tag, val) = list(items(bind))
+    """Returns the request ID, error status and first variable binding."""
+    fields = list(items(body))
+    if len(fields) != 4 or [x[0] for x in fields[:3]] != [2, 2, 2] or fields[3][0] != 0x30:
+        raise ValueError("Malformed SNMP protocol data unit.")
+    rid, err = (int.from_bytes(value, "big", signed=True) for _, value in fields[:2])
+    bindings = list(items(fields[3][1]))
+    if not bindings or bindings[0][0] != 0x30:
+        raise ValueError("SNMP response contains no variable binding.")
+    pair = list(items(bindings[0][1]))
+    if len(pair) != 2 or pair[0][0] != 6:
+        raise ValueError("Malformed SNMP variable binding.")
+    _, oid = pair[0]
+    tag, val = pair[1]
     if tag == 2: value = int.from_bytes(val, "big", signed=True)
     elif tag in (0x41, 0x42, 0x43, 0x46): value = int.from_bytes(val, "big")
     elif tag == 4: value = val.decode("utf-8", "replace")
     elif tag == 6: value = dec_oid(val)
     elif tag in (0x80, 0x81, 0x82): value = None
     else: value = val.hex()
-    return int.from_bytes(rid, "big", signed=True), int.from_bytes(err, "big"), dec_oid(oid), tag, value
+    return rid, int.from_bytes(fields[1][1], "big"), dec_oid(oid), tag, value
+
+def _sequence(data, expected=0x30):
+    tag, value, end = read_tlv(data, 0)
+    if tag != expected or end != len(data):
+        raise ValueError("Malformed SNMP message structure.")
+    return value
 
 def parse_response(data):
-    _, msg, _ = read_tlv(data, 0)
-    pdu = list(items(msg))[2]
-    if pdu[0] != 0xA2:
+    fields = list(items(_sequence(data)))
+    if len(fields) != 3 or fields[0][0] != 2 or int.from_bytes(fields[0][1], "big", signed=True) != 1:
+        raise ValueError("Malformed SNMPv2c message.")
+    if fields[1][0] != 4 or fields[2][0] != 0xA2:
         raise ValueError("Not an SNMP response.")
-    return parse_pdu(pdu[1])
+    return parse_pdu(fields[2][1])
 
 def next_pdu(rid, oid):
     varbind = tlv(0x30, enc_oid(oid) + tlv(5, b""))
@@ -85,11 +113,17 @@ class Client:
         self.addr = address
         self.sock = socket.socket(family, socket.SOCK_DGRAM)
         self.sock.settimeout(1.5)
+        try:
+            # A connected UDP socket accepts datagrams only from this peer.
+            self.sock.connect(self.addr)
+        except OSError:
+            self.sock.close()
+            raise
 
     def exchange(self, packet):
-        """Send and wait for one datagram; None on timeout."""
-        self.sock.sendto(packet, self.addr)
+        """Send to the configured peer and wait for one datagram; None on timeout."""
         try:
+            self.sock.send(packet)
             return self.sock.recv(65535)
         except socket.timeout:
             return None
@@ -170,23 +204,47 @@ class V3Client(Client):
         return message(hmac.new(self.auth_key, message(zero), self.digest).digest()[:self.mac_len])
 
     def parse(self, data):
-        _, msg, _ = read_tlv(data, 0)
-        parts = list(items(msg))
-        flags = list(items(parts[1][1]))[2][1][0]
-        _, usm, _ = read_tlv(parts[2][1], 0)
-        engine, boots, etime, _, mac, salt = [v for _, v in items(usm)]
+        parts = list(items(_sequence(data)))
+        if len(parts) != 4 or parts[0][0] != 2 or int.from_bytes(parts[0][1], "big") != 3:
+            raise ValueError("Malformed SNMPv3 message.")
+        if parts[1][0] != 0x30 or parts[2][0] != 4:
+            raise ValueError("Malformed SNMPv3 header or security parameters.")
+        header = list(items(parts[1][1]))
+        if len(header) != 4 or [x[0] for x in header] != [2, 2, 4, 2]:
+            raise ValueError("Malformed SNMPv3 message header.")
+        if len(header[2][1]) != 1 or int.from_bytes(header[3][1], "big") != 3:
+            raise ValueError("Invalid SNMPv3 message flags or security model.")
+        flags = header[2][1][0]
+        if flags & ~0x07 or (flags & 2 and not flags & 1):
+            raise ValueError("Invalid SNMPv3 security flags.")
+        usm = list(items(_sequence(parts[2][1])))
+        if len(usm) != 6 or [x[0] for x in usm] != [4, 2, 2, 4, 4, 4]:
+            raise ValueError("Malformed SNMPv3 security parameters.")
+        engine, boots, etime, user, mac, salt = [v for _, v in usm]
         boots, etime = int.from_bytes(boots, "big"), int.from_bytes(etime, "big")
         if flags & 1:
-            if len(mac) != self.mac_len or data.count(mac) != 1:
+            if not self.auth_key or len(mac) != self.mac_len or data.count(mac) != 1:
                 raise ValueError("Bad SNMPv3 authentication field.")
             expected = hmac.new(self.auth_key, data.replace(mac, bytes(len(mac))), self.digest).digest()
             if not hmac.compare_digest(expected[:self.mac_len], mac):
                 raise ValueError("SNMPv3 reply failed authentication.")
-        tag, scoped = parts[3]
+        elif mac:
+            raise ValueError("Unexpected SNMPv3 authentication parameters.")
+
+        tag, scoped_data = parts[3]
         if flags & 2:
+            if tag != 4 or not self.priv_key or len(salt) != 8:
+                raise ValueError("Invalid SNMPv3 privacy parameters.")
             iv = boots.to_bytes(4, "big") + etime.to_bytes(4, "big") + salt
-            _, scoped, _ = read_tlv(aes.cfb(self.priv_key, iv, scoped, decrypt=True), 0)
-        pdu_tag, pdu = list(items(scoped))[2]
+            scoped_data = aes.cfb(self.priv_key, iv, scoped_data, decrypt=True)
+        elif tag != 0x30:
+            raise ValueError("Invalid SNMPv3 scoped PDU.")
+        scoped = list(items(_sequence(scoped_data)))
+        if len(scoped) != 3 or scoped[0][0] != 4 or scoped[1][0] != 4:
+            raise ValueError("Malformed SNMPv3 scoped PDU.")
+        if engine and scoped[0][1] != engine:
+            raise ValueError("SNMPv3 context engine does not match the authoritative engine.")
+        pdu_tag, pdu = scoped[2]
         return engine, boots, etime, flags, pdu_tag, parse_pdu(pdu)
 
     def sync(self, engine, boots, etime):
@@ -217,6 +275,8 @@ class V3Client(Client):
                 continue
             if self.auth_pw and not flags & 1:
                 raise ValueError("SNMPv3 reply was not authenticated.")
+            if self.priv_pw and not flags & 2:
+                raise ValueError("SNMPv3 reply was not encrypted.")
             if err:
                 raise ValueError(f"SNMP error status {err}.")
             return noid, vtag, value
