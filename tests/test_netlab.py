@@ -150,6 +150,93 @@ class Tests(unittest.TestCase):
             self.assertIn(b"packets", call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"}))
             srv.shutdown(); srv.server_close()
 
+    def test_server_disconnects_inactive_request(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(server, "HTTP_REQUEST_TIMEOUT", 0.2):
+                srv = server.make_server(0, os.path.join(d, "timeout.db"))
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+                client = socket.create_connection(srv.server_address, timeout=3)
+                try:
+                    client.settimeout(3)
+                    client.sendall(b"GET / HTTP/1.1\r\n")
+                    try:
+                        received = client.recv(1)
+                    except ConnectionResetError:
+                        received = b""
+                    self.assertEqual(received, b"")
+                finally:
+                    client.close()
+                    srv.shutdown()
+                    srv.server_close()
+
+    def test_server_rejects_incomplete_post_body(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(0, os.path.join(d, "incomplete.db"))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            client = socket.create_connection(srv.server_address, timeout=5)
+            try:
+                client.settimeout(5)
+                port = srv.server_address[1]
+                request = (
+                    f"POST /api/survey HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{port}\r\n"
+                    "X-NetLab: 1\r\n"
+                    "Content-Length: 10\r\n"
+                    "Connection: close\r\n"
+                    "\r\n"
+                    "{}"
+                ).encode()
+                client.sendall(request)
+                client.shutdown(socket.SHUT_WR)
+
+                response = bytearray()
+                while True:
+                    chunk = client.recv(4096)
+                    if not chunk:
+                        break
+                    response.extend(chunk)
+
+                self.assertTrue(
+                    response.startswith(b"HTTP/1.0 400"),
+                    response[:200]
+                )
+                self.assertIn(b"Incomplete request body", response)
+            finally:
+                client.close()
+                srv.shutdown()
+                srv.server_close()
+
+    def test_server_enforces_http_worker_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(server, "MAX_HTTP_WORKERS", 1):
+                srv = server.make_server(0, os.path.join(d, "workers.db"))
+
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            first = socket.create_connection(srv.server_address, timeout=5)
+            excess = None
+            try:
+                excess = socket.create_connection(srv.server_address, timeout=5)
+                excess.settimeout(3)
+                try:
+                    received = excess.recv(1)
+                except ConnectionResetError:
+                    received = b""
+                self.assertEqual(received, b"")
+
+                first.close()
+                first = None
+
+                url = f"http://127.0.0.1:{srv.server_address[1]}/"
+                with urllib.request.urlopen(url, timeout=5) as response:
+                    self.assertIn(b"NetLab", response.read())
+            finally:
+                if excess is not None:
+                    excess.close()
+                if first is not None:
+                    first.close()
+                srv.shutdown()
+                srv.server_close()
+
     def test_server_configures_receiver_with_dashboard_network(self):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(

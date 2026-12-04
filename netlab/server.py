@@ -1,4 +1,4 @@
-import ipaddress, json, os, sys, traceback
+import ipaddress, json, os, sys, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from . import __version__, common, discovery, perf, wifi, snmp, pcap, mobile, doctor, capabilities
@@ -12,6 +12,8 @@ STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
 NOT_SAVED = {"doctor", "receiver", "coverage_sample"}
 CSP = "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 MAX_UPLOAD = 100 * 1024 * 1024
+HTTP_REQUEST_TIMEOUT = 15
+MAX_HTTP_WORKERS = 16
 
 def actions(store, data_dir, receiver):
     captures = os.path.join(data_dir, "captures")
@@ -70,6 +72,10 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
     acts = actions(store, os.path.dirname(os.path.abspath(db_path)), receiver)
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(HTTP_REQUEST_TIMEOUT)
+            super().setup()
+
         def log_message(self, *a): pass
 
         def send(self, code, body, ctype="application/json", extra=()):
@@ -137,6 +143,8 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
                 if not 0 <= n <= MAX_UPLOAD:
                     return self.send(413, {"error": "File too large (limit 100 MB)."})
                 body = self.rfile.read(n)
+                if len(body) != n:
+                    return self.send(400, {"error": "Incomplete request body."})
                 if kind == "pcap":
                     result, label = pcap.analyse_bytes(body), q.get("label", "")
                 elif kind in ("survey", "coverage"):
@@ -159,5 +167,27 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
     class Server(ThreadingHTTPServer):
         # On Windows, address reuse would let a second (or old) NetLab share the port unnoticed.
         allow_reuse_address = not common.IS_WINDOWS
+        daemon_threads = True
+        block_on_close = False
+
+        def __init__(self, *args, **kwargs):
+            self._request_slots = threading.BoundedSemaphore(MAX_HTTP_WORKERS)
+            super().__init__(*args, **kwargs)
+
+        def process_request(self, request, client_address):
+            if not self._request_slots.acquire(blocking=False):
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except Exception:
+                self._request_slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self._request_slots.release()
 
     return Server((host, port), Handler)
