@@ -5,6 +5,30 @@ no licence keys. The dashboard runs in your browser and listens only on your own
 
 **Scan and test only networks you own or have written permission to assess.**
 
+## Project direction
+
+NetLab is evolving toward free, open-source, standalone applications
+for Windows, Linux and Android. The long-term goal is a local-first
+network toolkit that does not require a browser, Termux, a cloud account
+or a mandatory online service to operate.
+
+The intended interface follows a **hybrid design**: NetLab will retain
+consistent branding, terminology, colors and workflows while adapting
+its controls and navigation to each platform's conventions. Desktop
+interfaces will support desktop workflows; Android will use
+touch-friendly layouts and native platform permissions and APIs.
+
+**Current status:** the existing application is still the Python-based
+browser dashboard. Windows and Linux start it through Python; Android
+currently uses Termux and Termux:API. Standalone desktop packages and
+a native Android application have not yet been released.
+
+The application is being separated into reusable services so future
+frontends can use the same networking operations and local data without
+depending on the browser or HTTP server. See
+[the architecture blueprint](docs/ARCHITECTURE.md) for the migration
+plan and current implementation boundaries.
+
 ## Start
 
 Needs Python 3.9 or newer. Clone this repository (or download a release), then open the `netlab` folder.
@@ -82,8 +106,10 @@ Captures and the database can contain private data. Anonymize before sharing.
 
 ## Not included
 
-Switching adapters into monitor mode, airtime utilization, spectrum analysis (needs special radio
-hardware) and a native Android app.
+Switching adapters into monitor mode, airtime utilization and spectrum analysis
+(which requires special radio hardware) are not provided as general capabilities.
+A standalone desktop application and native Android application are also not
+available yet; see the project direction and architecture roadmap above.
 
 ## Tests
 

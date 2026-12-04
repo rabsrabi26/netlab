@@ -4,6 +4,16 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- Introduced `NetLabServices`, a UI- and HTTP-independent application service layer for shared NetLab workflows.
+- Added service-layer tests for action dispatch, persistence, receiver operations, history, exports, and delegated analysis.
+
+### Changed
+- HTTP handlers now delegate application workflows to the shared service layer while preserving the existing browser dashboard and compatibility interfaces.
+
+### Fixed
+- Hardened receiver startup and shutdown, including bind failures, startup timeouts, concurrent starts, repeated stops, and automatic expiry cleanup.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

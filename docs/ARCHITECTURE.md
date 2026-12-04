@@ -1,11 +1,9 @@
 # NetLab Architecture Blueprint
 
-**Document:** Architecture Blueprint v1.0\
+**Document:** Architecture Blueprint v1.1\
 **Project:** NetLab\
 **Repository:** https://github.com/rabsrabi26/netlab\
-**Status:** Proposed target architecture; current-state observations are
-based on the v0.2.1-era codebase and the LAN-mode work committed as
-`85f2788`.\
+**Status:** Proposed target architecture; current-state observations reflect the application service-layer extraction in commit `d55d8eb`. The broader platform-adapter and standalone application work remains planned.\
 **License direction:** Apache License 2.0\
 **Primary platforms:** Windows, Linux, Android\
 **Product direction:** Free, open-source, local-first network toolkit
@@ -28,7 +26,7 @@ The architecture must support:
 
 -   Windows desktop software.
 -   Linux desktop software and packages.
--   A native Android application built with Kotlin and Jetpack Compose.
+-   A native Android application using platform-appropriate technology, to be selected and validated through a prototype.
 -   Shared network analysis and data contracts across platforms.
 -   Hardware- and permission-aware feature availability.
 -   Local-first operation, with no mandatory cloud account.
@@ -106,13 +104,20 @@ NetLab is currently a **modular monolith**:
 1.  A Python application starts through `run.py`.
 2.  A Python HTTP server in `netlab/server.py` exposes API endpoints and
     serves static web assets.
-3.  The browser interface is implemented in `netlab/web/`.
-4.  Feature modules perform discovery, performance tests, Wi-Fi
+3.  `netlab/services.py` provides shared application operations and
+    workflow orchestration independently of HTTP and UI frameworks.
+4.  The browser interface is implemented in `netlab/web/` and
+    communicates with the server through HTTP JSON requests.
+5.  Feature modules perform discovery, performance tests, Wi-Fi
     analysis, cellular information, packet analysis, SNMP, and
     diagnostics.
-5.  `netlab/store.py` persists run history in SQLite.
-6.  Shared helpers and platform-specific integrations provide access to
+6.  `netlab/store.py` persists run history in SQLite.
+7.  Shared helpers and platform-specific integrations provide access to
     OS commands and native APIs.
+
+The service layer is an initial application boundary, not yet a fully
+platform-independent core. It still uses the existing Python feature
+modules and their current operating-system integrations.
 
 This is a reasonable foundation for incremental development. It is not
 yet a cleanly separated multi-platform architecture.
@@ -125,9 +130,12 @@ yet a cleanly separated multi-platform architecture.
   Application entry       `run.py`                 CLI arguments, startup,
                                                    server configuration
 
-  HTTP/API and            `netlab/server.py`       HTTP routes, action
-  orchestration                                    registry, request
-                                                   handling
+  Application services    `netlab/services.py`    Shared workflows, action
+                                                   dispatch, persistence,
+                                                   history and exports
+
+  HTTP transport           `netlab/server.py`      HTTP routes, request
+                                                   validation and responses
 
   Shared helpers          `netlab/common.py`       Platform detection,
                                                    command execution,
@@ -179,6 +187,15 @@ yet a cleanly separated multi-platform architecture.
                                                    platform-oriented tests
   ------------------------------------------------------------------------
 
+`netlab/services.py` is the shared application service layer. It
+coordinates action dispatch, result persistence, history, exports,
+capability information and PCAP analysis. It does not depend on the
+HTTP server or a UI framework.
+
+`netlab/server.py` remains the HTTP transport for the existing browser
+dashboard. Its handlers delegate application operations to
+`NetLabServices`. The `server.actions()` compatibility wrapper remains
+for existing callers and tests.
 ### 3.3 Current platform coverage
 
 The code contains explicit Windows and Android/Termux paths, plus shared
@@ -198,15 +215,24 @@ tools, privileges, and hardware.
 
 ### 3.4 Current API and interface
 
-The current web interface communicates with the Python server through
-HTTP JSON requests and static assets. The backend action registry
-dispatches requests to feature functions. Most action results are
-persisted as run history, with selected diagnostic or transient actions
-excluded.
+The existing web interface communicates with the Python HTTP server
+through JSON requests and static assets. The server is a transport
+adapter: it handles HTTP routing, request validation and responses.
 
-The current frontend is a substantial single JavaScript file. It should
-be split gradually by feature and responsibility, preserving existing
-behavior during the transition.
+Application workflows are coordinated by `NetLabServices` in
+`netlab/services.py`. The service layer owns the shared action registry
+and delegates to existing feature modules. It also coordinates
+persistence, history, exports, capability information and PCAP
+analysis. It does not import HTTP handler classes or a UI framework.
+
+Future desktop frontends should call the application services directly
+rather than making requests to the application's own HTTP server.
+The HTTP interface can remain available for the existing browser
+dashboard and other explicitly supported clients.
+
+The current frontend is a substantial single JavaScript file. It
+should be split gradually by feature and responsibility, preserving
+existing behavior during the transition.
 
 ### 3.5 Current storage
 
@@ -240,7 +266,7 @@ multiple application frontends**.
                  NetLab applications
        +----------------+------------------+
        | Windows/Linux  | Native Android   |
-       | desktop        | Kotlin + Compose|
+       | desktop        | Platform-adapted |
        +--------+-------+---------+--------+
                 |                 |
          Application services and workflows
@@ -358,12 +384,23 @@ know the OS command syntax.
 
 ### 4.5 Application frontends
 
+NetLab will use a **hybrid interface strategy**: shared visual identity,
+terminology and interaction principles, with platform-adapted layouts
+and controls. The goal is consistency without forcing desktop and
+mobile users into identical navigation or interaction patterns.
+
+The desktop and Android UI frameworks have not been selected. They
+must be evaluated through working prototypes, packaging tests,
+accessibility checks and platform integration tests before a permanent
+choice is made.
+
 **Windows and Linux desktop**
 
 -   Continue using the Python core initially.
 -   Keep the existing browser UI operational while it is modularized.
--   Retain the local HTTP API as an internal application boundary in the
-    short term.
+-   Have desktop frontends call `NetLabServices` directly.
+    Retain HTTP as the transport for the existing browser dashboard
+    and explicitly supported clients.
 -   Evaluate a desktop shell such as pywebview only after packaging,
     accessibility, lifecycle, security, and platform integration
     requirements are documented.
@@ -372,8 +409,9 @@ know the OS command syntax.
 
 **Android**
 
--   Build a separate native application using Kotlin and Jetpack
-    Compose.
+-   Build a separate native Android application. Select its UI
+    technology after evaluating the prototype, Android API access,
+    packaging, maintainability and shared-contract requirements.
 -   Use Android platform APIs such as `ConnectivityManager`,
     `WifiManager`, and `TelephonyManager` where permitted and
     appropriate.
@@ -711,15 +749,26 @@ to create boundaries, not to rename every directory.
   `store.py`                          Preserve SQLite; introduce
                                       migrations and stable schema models
 
-  `server.py`                         Keep working initially; gradually
-                                      separate HTTP transport from
-                                      application services
+  `services.py`                       Shared application service layer
+                                      introduced; continue extracting
+                                      stable interfaces and test
+                                      boundaries
+
+  `server.py`                         Retain as the HTTP transport for
+                                      the browser dashboard; preserve
+                                      compatibility wrappers while
+                                      callers migrate
 
   `web/app.js`                        Split by feature and shared UI
                                       responsibility without changing
                                       behavior all at once
   -----------------------------------------------------------------------
 
+The first application-service extraction is complete as of `d55d8eb`.
+`NetLabServices` now coordinates shared operations, and the HTTP
+handlers delegate to it. This does not complete the platform-adapter
+migration: feature modules still contain existing platform-specific
+integrations, and those should be separated incrementally.
 For every extraction:
 
 1.  Add or strengthen tests around the existing behavior.
@@ -733,6 +782,13 @@ For every extraction:
 ## 12. Roadmap
 
 ### Phase 1 --- Stabilize the foundation
+
+**Completed milestone:** the initial framework-independent application
+service boundary was extracted and integrated with the existing HTTP
+server in commit `d55d8eb`. Service tests and receiver lifecycle tests
+were added. The v0.3.0 release and its tag remain unchanged.
+
+The remaining Phase 1 work is still subject to its exit condition:
 
 -   Preserve the current working application.
 -   Document supported environments and known limitations.
@@ -757,8 +813,12 @@ limitations, with tested behavior on declared platform configurations.
 
 ### Phase 3 --- Desktop productization
 
--   Modularize the web UI.
--   Select and validate a desktop packaging approach.
+-   Prototype a hybrid desktop interface that calls application
+    services directly, without requiring an HTTP round trip.
+-   Modularize the existing web UI while preserving the browser
+    dashboard as a supported frontend during migration.
+-   Evaluate desktop UI frameworks and select a packaging approach
+    only after a working prototype and platform tests.
 -   Produce a Windows standalone build.
 -   Produce supported Linux packages.
 -   Test clean installation, upgrades, permissions, and uninstall.
@@ -769,8 +829,9 @@ for declared supported environments.
 
 ### Phase 4 --- Native Android application
 
--   Establish the Kotlin/Gradle Android project.
--   Build the Jetpack Compose application shell and navigation.
+-   Select and establish the Android project structure and build
+    technology after validating the native application prototype.
+-   Build the native application shell and platform-adapted navigation.
 -   Implement shared JSON contracts and capability reporting.
 -   Integrate Android connectivity, Wi-Fi, and telephony APIs where
     available.
@@ -836,8 +897,13 @@ The following are architectural decisions for the target direction:
 
 -   Keep the current Python application working while evolving it
     incrementally.
--   Use Python for the Windows/Linux desktop core initially.
--   Build Android as a native Kotlin and Jetpack Compose application.
+-   Continue using the existing Python networking implementation as
+    the initial Windows/Linux application core.
+-   Build standalone Windows and Linux desktop applications with a
+    platform-adapted hybrid interface.
+-   Build Android as a separate native application using Android APIs
+    where available; its UI framework and implementation technology
+    remain subject to prototype validation.
 -   Share versioned data contracts and analysis behavior rather than
     forcing one runtime across all platforms.
 -   Use SQLite for local persistence, with schema migrations.
@@ -853,9 +919,10 @@ finalized:
 
 1.  Which Windows versions and Linux distributions will be officially
     supported?
-2.  Which desktop packaging technology best meets the standalone,
+2.  Which desktop UI framework and packaging technology best meet the standalone,
     accessibility, security, and maintenance requirements?
-3.  Which Android minimum SDK and target SDK should be selected?
+3.  Which Android UI framework, implementation technology, minimum SDK
+    and target SDK should be selected?
 4.  Which specific Wi-Fi and packet-capture capabilities can be
     guaranteed on each platform?
 5.  What is the required retention and backup behavior for local
@@ -885,4 +952,4 @@ The architecture is successful when:
 
 ------------------------------------------------------------------------
 
-**End of Architecture Blueprint v1.0**
+**End of Architecture Blueprint v1.1**
