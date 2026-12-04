@@ -47,6 +47,85 @@ class Tests(unittest.TestCase):
         self.assertEqual(snmp.parse_response(msg), (7, 0, oid, 0x46, 2**40))
         self.assertEqual(snmp.rate(10, 2**32 - 10, 1, 32), 160)
 
+    def test_snmp_rejects_mismatched_community(self):
+        oid = "1.3.6.1.2.1.1.1.0"
+        bind = snmp.tlv(0x30, snmp.enc_oid(oid) + snmp.tlv(4, b"device"))
+        pdu = snmp.tlv(
+            0xA2,
+            snmp.enc_int(7) + snmp.enc_int(0) +
+            snmp.enc_int(0) + snmp.tlv(0x30, bind)
+        )
+        response = snmp.tlv(
+            0x30,
+            snmp.enc_int(1) + snmp.tlv(4, b"public") + pdu
+        )
+
+        self.assertEqual(
+            snmp.parse_response(response, "public"),
+            (7, 0, oid, 4, "device")
+        )
+        with self.assertRaisesRegex(ValueError, "community string does not match"):
+            snmp.parse_response(response, "wrong-community")
+
+    def test_snmp_rejects_malformed_ber(self):
+        for packet in (b"", b"\x30", b"\x30\x80", b"\x30\x84\xff\xff\xff\xff"):
+            with self.subTest(packet=packet):
+                with self.assertRaises(ValueError):
+                    snmp.read_tlv(packet, 0)
+
+        with self.assertRaises(ValueError):
+            snmp.dec_oid(b"\x81")
+        with self.assertRaises(ValueError):
+            snmp.parse_response(snmp.tlv(0x30, snmp.enc_int(1) + snmp.tlv(4, b"c") + snmp.tlv(0xA2, b"\x02")))
+        with self.assertRaises(ValueError):
+            snmp.parse_response(snmp.tlv(0x30, snmp.enc_int(1) + snmp.tlv(4, b"c") +
+                                        snmp.tlv(0xA2, b"")) + b"trailing")
+
+    def test_snmp_udp_ignores_datagrams_from_other_peers(self):
+        agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rogue = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        agent.bind(("127.0.0.1", 0))
+        client = snmp.Client("127.0.0.1", "c", agent.getsockname()[1])
+
+        def respond():
+            _, address = agent.recvfrom(1024)
+            rogue.sendto(b"unexpected", address)
+            agent.sendto(b"expected", address)
+
+        worker = threading.Thread(target=respond, daemon=True)
+        worker.start()
+        try:
+            self.assertEqual(client.exchange(b"request"), b"expected")
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+        finally:
+            client.sock.close()
+            rogue.close()
+            agent.close()
+
+    def test_snmpv3_requires_privacy_when_configured(self):
+        client = snmp.V3Client("127.0.0.1", "u", "authpass123", "privpass123")
+        agent = snmp.V3Client("127.0.0.1", "u", "authpass123")
+        client.sync(b"engine-1", 3, 100)
+        agent.sync(b"engine-1", 3, 100)
+
+        def auth_only_response(packet):
+            outer = list(snmp.items(snmp.read_tlv(packet, 0)[1]))
+            header = list(snmp.items(outer[1][1]))
+            rid = int.from_bytes(header[0][1], "big", signed=True)
+            bind = snmp.tlv(0x30, snmp.enc_oid("1.3.6.1.2.1.1.5.0") + snmp.tlv(4, b"device"))
+            pdu = snmp.tlv(0xA2, snmp.enc_int(rid) + snmp.enc_int(0) +
+                           snmp.enc_int(0) + snmp.tlv(0x30, bind))
+            return agent.build(rid, pdu, secure=True)
+
+        client.exchange = auth_only_response
+        try:
+            with self.assertRaisesRegex(ValueError, "not encrypted"):
+                client.next("1.3.6.1.2.1.1.5")
+        finally:
+            client.sock.close()
+            agent.sock.close()
+
     def test_wifi_parsers(self):
         n = wifi.parse_nmcli(r"Lab\:1:AA\:BB\:CC\:DD\:EE\:FF:2437 MHz:80:WPA2")
         self.assertEqual((n[0]["ssid"], n[0]["channel"], n[0]["signal_dbm"]), ("Lab:1", 6, -60))

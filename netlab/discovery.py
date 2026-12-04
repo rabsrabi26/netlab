@@ -1,4 +1,4 @@
-import csv, ipaddress, os, re, shutil, socket
+import csv, ipaddress, os, re, shutil, socket, threading
 from concurrent.futures import ThreadPoolExecutor
 from .common import run, finding, termux, IS_WINDOWS, IS_ANDROID
 
@@ -156,6 +156,34 @@ def vendor(mac, oui):
         return "Private/randomized MAC"
     return oui.get(mac.replace(":", "")[:6], "")
 
+# Reverse DNS is optional enrichment; never let a slow resolver stall a scan.
+_DNS_LOOKUP_TIMEOUT = 0.8
+_DNS_LOOKUP_SLOTS = threading.BoundedSemaphore(4)
+
+
+def reverse_dns(ip, timeout=_DNS_LOOKUP_TIMEOUT):
+    if not _DNS_LOOKUP_SLOTS.acquire(blocking=False):
+        return ""
+    result, done = [], threading.Event()
+
+    def lookup():
+        try:
+            result.append(socket.gethostbyaddr(ip)[0])
+        except OSError:
+            pass
+        finally:
+            _DNS_LOOKUP_SLOTS.release()
+            done.set()
+
+    try:
+        threading.Thread(target=lookup, daemon=True).start()
+    except RuntimeError:
+        _DNS_LOOKUP_SLOTS.release()
+        return ""
+    done.wait(max(0, float(timeout)))
+    return result[0] if result else ""
+
+
 def port_open(ip, port, timeout=0.5):
     try:
         with socket.create_connection((ip, port), timeout):
@@ -182,10 +210,7 @@ def scan(subnet, known=(), scan_ports=True):
     oui = load_oui()
 
     def describe(ip):
-        try:
-            name = socket.gethostbyaddr(ip)[0]
-        except OSError:
-            name = ""
+        name = reverse_dns(ip)
         ports = [p for p in PORTS if port_open(ip, p)] if scan_ports else []
         mac = arp.get(ip, "")
         return {"ip": ip, "mac": mac, "vendor": vendor(mac, oui), "name": name,

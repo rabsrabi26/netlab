@@ -29,6 +29,50 @@ class Crypto(unittest.TestCase):
                            ("SHA", "6695febc9288e36282235fc7151f128497b38f3f")):
             self.assertEqual(snmp.localized_key("maplesyrup", engine, snmp.AUTH[name][0]).hex(), want)
 
+    def test_snmpv3_auth_offset_targets_only_mac_field(self):
+        duplicate = b"ABCD"
+        engine = b"engine-1"
+
+        usm = snmp.tlv(
+            0x30,
+            snmp.tlv(4, engine) +
+            snmp.enc_int(1) +
+            snmp.enc_int(2) +
+            snmp.tlv(4, duplicate) +
+            snmp.tlv(4, duplicate) +
+            snmp.tlv(4, b"12345678")
+        )
+        header = snmp.tlv(
+            0x30,
+            snmp.enc_int(7) +
+            snmp.enc_int(65507) +
+            snmp.tlv(4, b"\x01") +
+            snmp.enc_int(3)
+        )
+        scoped = snmp.tlv(
+            0x30,
+            snmp.tlv(4, engine) +
+            snmp.tlv(4, b"") +
+            snmp.next_pdu(7, "1.3.6")
+        )
+        packet = snmp.tlv(
+            0x30,
+            snmp.enc_int(3) +
+            header +
+            snmp.tlv(4, usm) +
+            scoped
+        )
+
+        offset = snmp._auth_value_offset(packet)
+
+        self.assertEqual(offset, packet.rfind(duplicate))
+        normalized = bytearray(packet)
+        normalized[offset:offset + len(duplicate)] = bytes(len(duplicate))
+
+        self.assertEqual(packet[offset:offset + 4], duplicate)
+        self.assertIn(duplicate, normalized)
+        self.assertEqual(normalized[offset:offset + 4], bytes(4))
+
     def test_snmpv3_exchange(self):
         """Client against an in-memory agent: discovery, authentication, privacy, tamper check."""
         def make(proto):
@@ -60,6 +104,103 @@ class Crypto(unittest.TestCase):
                 client.parse(packet[:-1] + bytes([packet[-1] ^ 1]))
             client.sock.close(); agent.sock.close()
         self.assertRaises(ValueError, snmp.V3Client, "127.0.0.1", "u", "short")
+
+    def test_snmpv3_time_window_report_resynchronizes_with_privacy(self):
+        for proto in snmp.AUTH:
+            with self.subTest(protocol=proto):
+                client = snmp.V3Client("127.0.0.1", "u", "authpass123", "privpass123", proto)
+                report_agent = snmp.V3Client("127.0.0.1", "u", "authpass123", auth_protocol=proto)
+                response_agent = snmp.V3Client("127.0.0.1", "u", "authpass123", "privpass123", proto)
+                try:
+                    client.sync(b"engine-1", 3, 100)
+                    report_agent.sync(b"engine-1", 4, 200)
+                    response_agent.sync(b"engine-1", 4, 200)
+                    requests = []
+
+                    def exchange(packet):
+                        fields = list(snmp.items(snmp.read_tlv(packet, 0)[1]))
+                        header = list(snmp.items(fields[1][1]))
+                        rid = int.from_bytes(header[0][1], "big", signed=True)
+                        flags = header[2][1][0]
+                        requests.append((rid, flags))
+                        self.assertTrue(flags & 1)
+                        self.assertTrue(flags & 2)
+
+                        if len(requests) == 1:
+                            bind = snmp.tlv(
+                                0x30,
+                                snmp.enc_oid("1.3.6.1.6.3.15.1.1.2.0") +
+                                snmp.tlv(0x41, b"\x01")
+                            )
+                            report = snmp.tlv(
+                                0xA8,
+                                snmp.enc_int(rid) + snmp.enc_int(0) +
+                                snmp.enc_int(0) + snmp.tlv(0x30, bind)
+                            )
+                            return report_agent.build(rid, report, secure=True)
+
+                        self.assertEqual(client.boots, 4)
+                        self.assertEqual(client.engine_time, 200)
+
+                        bind = snmp.tlv(
+                            0x30,
+                            snmp.enc_oid("1.3.6.1.2.1.1.5.1") +
+                            snmp.tlv(4, b"recovered")
+                        )
+                        response = snmp.tlv(
+                            0xA2,
+                            snmp.enc_int(rid) + snmp.enc_int(0) +
+                            snmp.enc_int(0) + snmp.tlv(0x30, bind)
+                        )
+                        return response_agent.build(rid, response, secure=True)
+
+                    client.exchange = exchange
+                    self.assertEqual(
+                        client.next("1.3.6.1.2.1.1.5")[::2],
+                        ("1.3.6.1.2.1.1.5.1", "recovered")
+                    )
+                    self.assertEqual(len(requests), 2)
+                    self.assertEqual(client.boots, 4)
+                    self.assertEqual(client.engine_time, 200)
+                finally:
+                    client.sock.close()
+                    report_agent.sock.close()
+                    response_agent.sock.close()
+
+    def test_snmpv3_reports_require_matching_identifiers(self):
+        for mismatch in ("request_id", "message_id"):
+            with self.subTest(mismatch=mismatch):
+                client = snmp.V3Client("127.0.0.1", "u")
+                client.sync(b"engine-1", 1, 100)
+                client.last_msg_id = None
+
+                def exchange(packet):
+                    fields = list(snmp.items(snmp.read_tlv(packet, 0)[1]))
+                    header = list(snmp.items(fields[1][1]))
+                    rid = int.from_bytes(header[0][1], "big", signed=True)
+                    client.test_rid = rid
+                    return b"response"
+
+                def parse(_data):
+                    rid = client.test_rid
+                    response_rid = rid + 1 if mismatch == "request_id" else rid
+                    response_msg_id = rid + 1 if mismatch == "message_id" else rid
+                    client.last_msg_id = response_msg_id
+                    return (
+                        b"engine-1", 2, 200, 0, 0xA8,
+                        (response_rid, 0, "1.3.6.1.6.3.15.1.1.2.0", 0x41, 1)
+                    )
+
+                client.exchange = exchange
+                client.parse = parse
+
+                with mock.patch.object(client, "sync") as sync:
+                    try:
+                        with self.assertRaisesRegex(ValueError, "No SNMP reply"):
+                            client.next("1.3.6.1.2.1.1.5")
+                        sync.assert_not_called()
+                    finally:
+                        client.sock.close()
 
 class Wireless(unittest.TestCase):
     def test_information_elements(self):
@@ -123,6 +264,26 @@ class Platforms(unittest.TestCase):
     def test_tcp_fallback(self):
         with socket.create_server(("127.0.0.1", 0)) as s:
             self.assertTrue(discovery.tcp_alive("127.0.0.1", (s.getsockname()[1],)))
+
+    def test_reverse_dns_is_bounded_and_optional(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def blocked_lookup(ip):
+            started.set()
+            release.wait(2)
+            raise OSError("simulated slow resolver")
+
+        with mock.patch.object(discovery.socket, "gethostbyaddr", side_effect=blocked_lookup) as lookup:
+            results = [
+                discovery.reverse_dns(f"192.0.2.{i}", timeout=0.02)
+                for i in range(1, 6)
+            ]
+            self.assertEqual(results, [""] * 5)
+            self.assertTrue(started.wait(1))
+            self.assertEqual(lookup.call_count, 4)
+            release.set()
+            time.sleep(0.05)
 
     def test_interface_prefix_linux_reads_actual_prefix(self):
         output = "2: wlan0 inet 192.168.68.50/22 brd 192.168.71.255 scope global wlan0"
@@ -260,6 +421,14 @@ class Platforms(unittest.TestCase):
         finally:
             client.close()
             r.stop()
+
+        # A stopped receiver must be restartable without retaining old clients.
+        r.start()
+        try:
+            self.assertTrue(r.running())
+        finally:
+            r.stop()
+        self.assertFalse(r.running())
 
     def test_receiver_rejects_excess_clients(self):
         stop = threading.Event()
