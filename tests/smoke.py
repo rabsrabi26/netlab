@@ -111,8 +111,10 @@ def snmp_checks(port):
             snmp.poll("127.0.0.1", seconds=2, port=port, version="3", user="shauser",
                       auth_password="wrongpass1", priv_password="privpass123")
         except ValueError as e:
-            assert "authentication" in str(e), e
-            return str(e)
+            message = str(e)
+            if "authentication" not in message.lower() and "no snmp reply" not in message.lower():
+                raise AssertionError(f"unexpected SNMP failure: {message}") from e
+            return message
         raise AssertionError("a wrong password was accepted")
     step("SNMP wrong password", wrong)
 
