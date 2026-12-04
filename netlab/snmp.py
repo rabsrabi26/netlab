@@ -94,12 +94,14 @@ def _sequence(data, expected=0x30):
         raise ValueError("Malformed SNMP message structure.")
     return value
 
-def parse_response(data):
+def parse_response(data, expected_community=None):
     fields = list(items(_sequence(data)))
     if len(fields) != 3 or fields[0][0] != 2 or int.from_bytes(fields[0][1], "big", signed=True) != 1:
         raise ValueError("Malformed SNMPv2c message.")
     if fields[1][0] != 4 or fields[2][0] != 0xA2:
         raise ValueError("Not an SNMP response.")
+    if expected_community is not None and fields[1][1] != expected_community.encode():
+        raise ValueError("SNMP community string does not match.")
     return parse_pdu(fields[2][1])
 
 def next_pdu(rid, oid):
@@ -137,7 +139,7 @@ class Client:
         for _ in range(3):
             data = self.exchange(request(self.community, rid, oid))
             if data:
-                got, err, noid, tag, value = parse_response(data)
+                got, err, noid, tag, value = parse_response(data, self.community)
                 if got == rid:
                     if err: raise ValueError(f"SNMP error status {err}.")
                     return noid, tag, value
@@ -164,6 +166,39 @@ def localized_key(password, engine_id, digest):
     big = (pw * (1048576 // len(pw) + 1))[:1048576]
     ku = digest(big).digest()
     return digest(ku + engine_id + ku).digest()
+
+def _auth_value_offset(data):
+    """Return the packet offset of the SNMPv3 USM authentication value."""
+    tag, outer, end = read_tlv(data, 0)
+    if tag != 0x30 or end != len(data):
+        raise ValueError("Malformed SNMPv3 message.")
+
+    offset = end - len(outer)
+
+    # Skip version and message header.
+    _, _, offset = read_tlv(data, offset)
+    _, _, offset = read_tlv(data, offset)
+
+    # Locate the security-parameters OCTET STRING.
+    tag, security, offset = read_tlv(data, offset)
+    if tag != 4:
+        raise ValueError("Malformed SNMPv3 security parameters.")
+    security_start = offset - len(security)
+
+    # Unwrap the USM sequence.
+    tag, usm, usm_end = read_tlv(security, 0)
+    if tag != 0x30 or usm_end != len(security):
+        raise ValueError("Malformed SNMPv3 security parameters.")
+    usm_start = usm_end - len(usm)
+
+    # The fifth USM field is the authentication value.
+    cursor = 0
+    for index in range(5):
+        _, value, cursor = read_tlv(usm, cursor)
+        if index == 4:
+            return security_start + usm_start + cursor - len(value)
+
+    raise ValueError("Missing SNMPv3 authentication field.")
 
 class V3Client(Client):
     def __init__(self, host, user, auth_password="", priv_password="", auth_protocol="SHA", port=161):
@@ -225,7 +260,7 @@ class V3Client(Client):
         if len(usm) != 6 or [x[0] for x in usm] != [4, 2, 2, 4, 4, 4]:
             raise ValueError("Malformed SNMPv3 security parameters.")
         engine, boots, etime, user, mac, salt = [v for _, v in usm]
-        if not boots or not etime:
+        if not boots or not etime or len(boots) > 4 or len(etime) > 4:
             raise ValueError("Invalid SNMPv3 engine time parameters.")
         boots, etime = int.from_bytes(boots, "big"), int.from_bytes(etime, "big")
         if flags & 1:
@@ -233,9 +268,13 @@ class V3Client(Client):
                 raise ValueError("SNMPv3 response user does not match the configured user.")
             if self.engine and engine != self.engine:
                 raise ValueError("SNMPv3 response came from an unexpected authoritative engine.")
-            if not self.auth_key or len(mac) != self.mac_len or data.count(mac) != 1:
+            if not self.auth_key or len(mac) != self.mac_len:
                 raise ValueError("Bad SNMPv3 authentication field.")
-            expected = hmac.new(self.auth_key, data.replace(mac, bytes(len(mac))), self.digest).digest()
+
+            mac_offset = _auth_value_offset(data)
+            authenticated = bytearray(data)
+            authenticated[mac_offset:mac_offset + len(mac)] = bytes(len(mac))
+            expected = hmac.new(self.auth_key, authenticated, self.digest).digest()
             if not hmac.compare_digest(expected[:self.mac_len], mac):
                 raise ValueError("SNMPv3 reply failed authentication.")
         elif mac:
@@ -249,7 +288,8 @@ class V3Client(Client):
             scoped_data = aes.cfb(self.priv_key, iv, scoped_data, decrypt=True)
         elif tag != 0x30:
             raise ValueError("Invalid SNMPv3 scoped PDU.")
-        scoped = list(items(_sequence(scoped_data)))
+        scoped_body = _sequence(scoped_data) if flags & 2 else scoped_data
+        scoped = list(items(scoped_body))
         if len(scoped) != 3 or scoped[0][0] != 4 or scoped[1][0] != 4:
             raise ValueError("Malformed SNMPv3 scoped PDU.")
         if engine and scoped[0][1] != engine:
@@ -275,13 +315,20 @@ class V3Client(Client):
             if not data:
                 continue
             engine, boots, etime, flags, tag, (got, err, noid, vtag, value) = self.parse(data)
+            if got != rid or self.last_msg_id != rid:
+                continue
             if tag == 0xA8:  # report
                 code = noid.removeprefix("1.3.6.1.6.3.15.1.1.").split(".")[0]
-                if discovering or code == "2":  # engine discovery or clock out of window
+                if discovering:
+                    self.sync(engine, boots, etime)
+                    continue
+                if code == "2":  # authenticated time-window report
+                    if self.auth_pw and not flags & 1:
+                        raise ValueError("SNMPv3 time-window report was not authenticated.")
                     self.sync(engine, boots, etime)
                     continue
                 raise ValueError(USM_REPORTS.get(code, f"SNMPv3 rejected the request ({noid})."))
-            if tag != 0xA2 or got != rid or self.last_msg_id != rid:
+            if tag != 0xA2:
                 continue
             if self.auth_pw and not flags & 1:
                 raise ValueError("SNMPv3 reply was not authenticated.")

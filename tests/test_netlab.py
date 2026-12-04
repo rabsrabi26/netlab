@@ -47,6 +47,26 @@ class Tests(unittest.TestCase):
         self.assertEqual(snmp.parse_response(msg), (7, 0, oid, 0x46, 2**40))
         self.assertEqual(snmp.rate(10, 2**32 - 10, 1, 32), 160)
 
+    def test_snmp_rejects_mismatched_community(self):
+        oid = "1.3.6.1.2.1.1.1.0"
+        bind = snmp.tlv(0x30, snmp.enc_oid(oid) + snmp.tlv(4, b"device"))
+        pdu = snmp.tlv(
+            0xA2,
+            snmp.enc_int(7) + snmp.enc_int(0) +
+            snmp.enc_int(0) + snmp.tlv(0x30, bind)
+        )
+        response = snmp.tlv(
+            0x30,
+            snmp.enc_int(1) + snmp.tlv(4, b"public") + pdu
+        )
+
+        self.assertEqual(
+            snmp.parse_response(response, "public"),
+            (7, 0, oid, 4, "device")
+        )
+        with self.assertRaisesRegex(ValueError, "community string does not match"):
+            snmp.parse_response(response, "wrong-community")
+
     def test_snmp_rejects_malformed_ber(self):
         for packet in (b"", b"\x30", b"\x30\x80", b"\x30\x84\xff\xff\xff\xff"):
             with self.subTest(packet=packet):
