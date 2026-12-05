@@ -384,6 +384,30 @@ class RunCliTests(unittest.TestCase):
         with mock.patch("sys.argv", ["run.py", *args]):
             runpy.run_path(script, run_name="__main__")
 
+    def test_desktop_mode_dispatches_to_launcher(self):
+        with mock.patch("netlab.desktop.launch") as launch:
+            with self.assertRaises(SystemExit) as result:
+                self.run_cli("--desktop", "--db", "custom.db")
+
+        self.assertEqual(result.exception.code, 0)
+        launch.assert_called_once_with(db_path="custom.db")
+
+    def test_desktop_mode_rejects_lan(self):
+        with mock.patch("netlab.desktop.launch") as launch:
+            with self.assertRaises(SystemExit) as result:
+                self.run_cli("--desktop", "--lan")
+
+        self.assertEqual(result.exception.code, 2)
+        launch.assert_not_called()
+
+    def test_desktop_mode_rejects_throughput_server(self):
+        with mock.patch("netlab.desktop.launch") as launch:
+            with self.assertRaises(SystemExit) as result:
+                self.run_cli("--desktop", "--throughput-server")
+
+        self.assertEqual(result.exception.code, 2)
+        launch.assert_not_called()
+
     def test_throughput_server_defaults_to_localhost(self):
         with mock.patch.object(
             perf, "serve_throughput", side_effect=KeyboardInterrupt

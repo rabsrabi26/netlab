@@ -115,6 +115,11 @@ NetLab is currently a **modular monolith**:
 7.  Shared helpers and platform-specific integrations provide access to
     OS commands and native APIs.
 
+The optional desktop launcher in `netlab/desktop.py` starts the same HTTP
+server on loopback and opens the existing web interface in a pywebview
+window. This is a transitional desktop shell, not a separate native
+frontend or a packaged standalone application.
+
 The service layer is an initial application boundary, not yet a fully
 platform-independent core. It still uses the existing Python feature
 modules and their current operating-system integrations.
@@ -225,8 +230,13 @@ and delegates to existing feature modules. It also coordinates
 persistence, history, exports, capability information and PCAP
 analysis. It does not import HTTP handler classes or a UI framework.
 
-Future desktop frontends should call the application services directly
-rather than making requests to the application's own HTTP server.
+The current pywebview prototype is an explicit transitional exception:
+it embeds the existing dashboard and loads it from a loopback HTTP server
+bound to `127.0.0.1` on an OS-assigned port. It does not yet call the
+application services directly from the desktop frontend.
+
+Future native desktop frontends should call the application services
+directly rather than making requests to the application's own HTTP server.
 The HTTP interface can remain available for the existing browser
 dashboard and other explicitly supported clients.
 
@@ -401,9 +411,12 @@ choice is made.
 -   Have desktop frontends call `NetLabServices` directly.
     Retain HTTP as the transport for the existing browser dashboard
     and explicitly supported clients.
--   Evaluate a desktop shell such as pywebview only after packaging,
-    accessibility, lifecycle, security, and platform integration
-    requirements are documented.
+-   An initial pywebview shell has been tested on Windows. It reuses the
+    existing dashboard through a localhost HTTP server; basic launch,
+    rendering, and normal shutdown have been verified.
+-   Treat this shell as a prototype. Continue evaluating accessibility,
+    lifecycle failure handling, security, and platform integration before
+    selecting a permanent desktop architecture.
 -   Provide standalone Windows distribution and appropriate Linux
     packages when the packaging strategy is validated.
 
@@ -813,8 +826,10 @@ limitations, with tested behavior on declared platform configurations.
 
 ### Phase 3 --- Desktop productization
 
--   Prototype a hybrid desktop interface that calls application
-    services directly, without requiring an HTTP round trip.
+-   Continue the working pywebview desktop prototype while testing
+    lifecycle, security, accessibility, and platform integration.
+-   Develop a desktop frontend that calls application services directly,
+    without requiring an HTTP round trip.
 -   Modularize the existing web UI while preserving the browser
     dashboard as a supported frontend during migration.
 -   Evaluate desktop UI frameworks and select a packaging approach

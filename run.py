@@ -12,10 +12,25 @@ ap.add_argument("--version", action="version", version=f"NetLab {__version__}")
 ap.add_argument("--port", type=int, default=8765)
 ap.add_argument("--db", default=None, help="database file path (default: discover existing data or use the platform data directory)")
 ap.add_argument("--no-browser", action="store_true")
+ap.add_argument("--desktop", action="store_true",
+                help="launch the dashboard in a desktop window (requires pywebview)")
 ap.add_argument("--lan", action="store_true",
                 help="allow dashboard and throughput-server access from the detected private LAN (trusted networks only)")
 ap.add_argument("--throughput-server", action="store_true", help="act as the far end of a speed test (TCP 5301)")
 args = ap.parse_args()
+
+if args.desktop and args.lan:
+    ap.error("--desktop cannot be combined with --lan; desktop mode is localhost-only.")
+if args.desktop and args.throughput_server:
+    ap.error("--desktop cannot be combined with --throughput-server.")
+
+if args.desktop:
+    from netlab.desktop import launch
+    try:
+        launch(db_path=args.db)
+    except KeyboardInterrupt:
+        pass
+    sys.exit(0)
 
 try:
     host = "127.0.0.1"

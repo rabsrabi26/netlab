@@ -1,7 +1,8 @@
 # <img src="netlab/web/logo.svg" width="36" alt=""> NetLab
 
-A free network analyzer for wired and Wi-Fi work. Python standard library only: no pip packages,
-no licence keys. The dashboard runs in your browser and listens only on your own device.
+A free network analyzer for wired and Wi-Fi work. Browser mode uses only the Python standard
+library; no pip packages are required. Optional desktop mode uses pywebview. No licence keys.
+The dashboard runs locally and listens only on your own device.
 
 **Scan and test only networks you own or have written permission to assess.**
 
@@ -18,10 +19,12 @@ its controls and navigation to each platform's conventions. Desktop
 interfaces will support desktop workflows; Android will use
 touch-friendly layouts and native platform permissions and APIs.
 
-**Current status:** the existing application is still the Python-based
-browser dashboard. Windows and Linux start it through Python; Android
-currently uses Termux and Termux:API. Standalone desktop packages and
-a native Android application have not yet been released.
+**Current status:** the browser dashboard remains the default interface.
+An optional Windows desktop prototype is available through pywebview;
+it opens the existing dashboard in a desktop window. Windows and Linux
+can also start NetLab through Python; Android currently uses Termux and
+Termux:API. Packaged desktop installers and a native Android application
+have not yet been released.
 
 The application is being separated into reusable services so future
 frontends can use the same networking operations and local data without
@@ -43,6 +46,18 @@ Needs Python 3.9 or newer. Clone this repository (or download a release), then o
 
 Open http://127.0.0.1:8765 if the browser does not open by itself. In Chrome on Android, *Add to Home screen*
 gives NetLab its own icon (Termux must still be running).
+
+**Optional Windows desktop prototype:** install pywebview in the same Python environment
+used to run NetLab, then launch the desktop window:
+
+    python -m pip install pywebview
+    python run.py --desktop
+
+The Windows prototype uses Microsoft Edge WebView2 and has been tested with
+Python 3.15.2, pywebview 6.2.1 and the WebView2 runtime. Other platform and
+version combinations have not yet been validated. Desktop mode uses a
+dynamically assigned localhost-only port; it cannot be combined with `--lan`.
+The regular browser mode remains available without pywebview.
 
 **Something not working?** Open **Setup check** in the dashboard. It tests this device, says how to fix
 each problem and gives a report you can copy.
@@ -108,7 +123,7 @@ Captures and the database can contain private data. Anonymize before sharing.
 
 Switching adapters into monitor mode, airtime utilization and spectrum analysis
 (which requires special radio hardware) are not provided as general capabilities.
-A standalone desktop application and native Android application are also not
+Packaged standalone desktop applications and a native Android application are not
 available yet; see the project direction and architecture roadmap above.
 
 ## Tests
