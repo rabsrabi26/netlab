@@ -1,7 +1,7 @@
 import ipaddress, json, os, sys, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
-from . import common, discovery, perf
+from . import bootstrap, common, discovery, perf
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(__file__), "web")
@@ -19,26 +19,29 @@ def actions(store, data_dir, receiver):
     """Compatibility wrapper for the shared application service registry."""
     from .services import NetLabServices
 
-    return NetLabServices(store, data_dir, receiver).action_registry
+    service = NetLabServices(store, data_dir, receiver)
+    try:
+        return service.action_registry
+    finally:
+        service.close()
 
-def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
+def make_server(port, db_path, host="127.0.0.1", allowed_network=None, data_dir=None):
     network = ipaddress.ip_network(allowed_network, strict=False) if allowed_network else None
     if network:
         address = ipaddress.ip_address(host)
         if network.version != 4 or address not in network or not network.is_private:
             raise ValueError("LAN mode requires a private IPv4 bind address inside the allowed subnet.")
-    store = Store(db_path)
-    receiver = perf.Receiver(
-        host=host,
-        allowed_network=network,
-    )
-    from .services import NetLabServices
-    service = NetLabServices(
-        store,
-        os.path.dirname(os.path.abspath(db_path)),
-        receiver,
-    )
 
+    application = bootstrap.create_application(
+        db_path,
+        data_dir=(os.path.dirname(os.path.abspath(db_path)) if data_dir is None else data_dir),
+        receiver_factory=perf.Receiver,
+        receiver_kwargs={
+            "host": host,
+            "allowed_network": network,
+        },
+    )
+    service = application.services
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -142,6 +145,7 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
         block_on_close = False
 
         def __init__(self, *args, **kwargs):
+            self.application = application
             self._request_slots = threading.BoundedSemaphore(MAX_HTTP_WORKERS)
             super().__init__(*args, **kwargs)
 
@@ -161,4 +165,17 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None):
             finally:
                 self._request_slots.release()
 
-    return Server((host, port), Handler)
+        def server_close(self):
+            try:
+                super().server_close()
+            finally:
+                self.application.close()
+
+    try:
+        return Server((host, port), Handler)
+    except BaseException as error:
+        try:
+            application.close()
+        except BaseException as cleanup_error:
+            raise error from cleanup_error
+        raise

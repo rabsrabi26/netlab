@@ -65,6 +65,7 @@ class NetLabServicesTests(unittest.TestCase):
             self.temp_dir.name,
             self.receiver,
         )
+        self.addCleanup(self.app.close)
 
     def test_action_dispatch_and_result_persistence(self):
         expected = {"resolved": True}

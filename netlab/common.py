@@ -1,8 +1,11 @@
-import json, os, platform, shutil, subprocess
+import json, os, shutil, subprocess
 
-IS_WINDOWS = platform.system() == "Windows"
-IS_ANDROID = "ANDROID_ROOT" in os.environ or "com.termux" in os.environ.get("PREFIX", "")
-PLATFORM = "android" if IS_ANDROID else "windows" if IS_WINDOWS else platform.system().lower()
+from .environment import detect_environment
+
+ENVIRONMENT = detect_environment()
+IS_WINDOWS = ENVIRONMENT.is_windows
+IS_ANDROID = ENVIRONMENT.is_android
+PLATFORM = ENVIRONMENT.os_name
 TERMUX_HELP = ("Install the Termux:API app from the same source as Termux (F-Droid), run 'pkg install termux-api', "
                "then allow its Location and Phone permissions in Android settings.")
 

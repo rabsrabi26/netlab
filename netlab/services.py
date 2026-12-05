@@ -2,6 +2,8 @@
 
 import os
 
+from .task_manager import TaskManager
+
 from . import (
     __version__,
     capabilities,
@@ -28,6 +30,19 @@ class NetLabServices:
         self.receiver = receiver
         self.captures_dir = os.path.join(self.data_dir, "captures")
         self.action_registry = self._build_actions()
+        self.task_manager = TaskManager(self._handle_task)
+
+    def _handle_task(self, task):
+        """Execute a task through the existing action and persistence path."""
+        return self.run_action(
+            task.action,
+            task.params,
+            task.label,
+        )
+
+    def close(self, timeout=10):
+        """Stop the background task manager."""
+        return self.task_manager.shutdown(timeout)
 
     def _capture(self, params):
         os.makedirs(self.captures_dir, exist_ok=True)

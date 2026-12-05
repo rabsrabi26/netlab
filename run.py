@@ -5,11 +5,12 @@ import argparse, os, shutil, subprocess, sys, webbrowser
 if sys.version_info < (3, 9):
     sys.exit("NetLab needs Python 3.9 or newer.")
 from netlab import __version__, perf, server, discovery
+from netlab.paths import resolve_storage_paths
 
 ap = argparse.ArgumentParser(description="NetLab network analyzer")
 ap.add_argument("--version", action="version", version=f"NetLab {__version__}")
 ap.add_argument("--port", type=int, default=8765)
-ap.add_argument("--db", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "netlab.db"))
+ap.add_argument("--db", default=None, help="database file path (default: discover existing data or use the platform data directory)")
 ap.add_argument("--no-browser", action="store_true")
 ap.add_argument("--lan", action="store_true",
                 help="allow dashboard and throughput-server access from the detected private LAN (trusted networks only)")
@@ -51,10 +52,15 @@ try:
             )
 
         try:
+            storage = resolve_storage_paths(
+                os.path.dirname(os.path.abspath(__file__)),
+                db_override=args.db,
+            )
             srv = server.make_server(
-                args.port, args.db,
+                args.port, storage.db_path,
                 host=host,
-                allowed_network=subnet
+                allowed_network=subnet,
+                data_dir=storage.data_dir,
             )
         except (OSError, ValueError) as e:
             sys.exit(

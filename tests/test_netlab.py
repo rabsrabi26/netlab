@@ -342,6 +342,9 @@ class Tests(unittest.TestCase):
                 )
 
                 srv.server_close()
+                srv.server_close()
+
+                receiver_class.return_value.stop.assert_called_once_with()
 
     def test_server_lan_mode_requires_exact_host_and_allowed_subnet(self):
         with tempfile.TemporaryDirectory() as d:
