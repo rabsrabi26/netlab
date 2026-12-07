@@ -32,6 +32,8 @@ depending on the browser or HTTP server. See
 [the architecture blueprint](docs/ARCHITECTURE.md) for the migration
 plan and current implementation boundaries.
 
+For background execution, task status and cancellation, see the [HTTP Task API guide](docs/HTTP_TASK_API.md).
+
 ## Start
 
 Needs Python 3.9 or newer. Clone this repository (or download a release), then open the `netlab` folder.

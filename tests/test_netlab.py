@@ -1,6 +1,6 @@
-import json, os, runpy, socket, struct, tempfile, threading, unittest, urllib.request, urllib.error
+import json, os, runpy, socket, struct, tempfile, threading, time, unittest, urllib.request, urllib.error
 from unittest import mock
-from netlab import __version__, common, discovery, perf, wifi, snmp, pcap, server
+from netlab import __version__, common, discovery, perf, wifi, snmp, pcap, server, services, task_manager
 from netlab.store import Store
 
 def eth_ip(proto, payload, src="10.0.0.1", dst="10.0.0.2"):
@@ -228,6 +228,260 @@ class Tests(unittest.TestCase):
             self.assertIn("'=cmd,-40", call("/api/export?kind=survey").decode())
             self.assertIn(b"packets", call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"}))
             srv.shutdown(); srv.server_close()
+
+    def test_http_task_api(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(0, os.path.join(d, "tasks.db"))
+            srv.application.services.action_registry["http_test"] = (
+                lambda params: {"ok": True}
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+
+            def request(path, data=None, headers=None):
+                return urllib.request.urlopen(
+                    urllib.request.Request(url + path, data, headers or {}),
+                    timeout=10
+                )
+
+            def expect_error(path, code, data=None, headers=None):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    request(path, data, headers)
+                self.assertEqual(caught.exception.code, code)
+                try:
+                    return json.loads(caught.exception.read())
+                finally:
+                    caught.exception.close()
+
+            post_headers = {"X-NetLab": "1"}
+            try:
+                # Submission must return an accepted task snapshot.
+                payload = json.dumps({
+                    "action": "http_test",
+                    "params": {},
+                    "label": "HTTP task API test"
+                }).encode()
+                with request("/api/tasks", payload, post_headers) as response:
+                    self.assertEqual(response.status, 202)
+                    submitted = json.loads(response.read())
+
+                task_id = submitted["task_id"]
+                self.assertEqual(submitted["action"], "http_test")
+                self.assertEqual(submitted["label"], "HTTP task API test")
+                self.assertIn(submitted["state"], {
+                    "queued", "running", "completed", "failed"
+                })
+
+                # Listing and individual lookup must expose the same task.
+                with request("/api/tasks") as response:
+                    listing = json.loads(response.read())
+                self.assertIn(
+                    task_id,
+                    [item["task_id"] for item in listing["tasks"]]
+                )
+
+                with request(f"/api/tasks?id={task_id}") as response:
+                    fetched = json.loads(response.read())
+                self.assertEqual(fetched["task_id"], task_id)
+
+                # Wait for this quick action to become terminal.
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    with request(f"/api/tasks?id={task_id}") as response:
+                        fetched = json.loads(response.read())
+                    if fetched["state"] in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(fetched["state"], "completed", fetched)
+                self.assertEqual(fetched["result"]["ok"], True)
+                self.assertIn("run_id", fetched["result"])
+
+                # A terminal task cannot be cancelled again.
+                error = expect_error(
+                    f"/api/tasks/cancel?id={task_id}",
+                    409,
+                    b"",
+                    post_headers
+                )
+                self.assertEqual(error["task"]["task_id"], task_id)
+
+                # Missing, blank, and unknown IDs must not return the task list.
+                expect_error("/api/tasks?id=", 400)
+                expect_error("/api/tasks?id=does-not-exist", 404)
+                expect_error(
+                    "/api/tasks/cancel?id=does-not-exist",
+                    404,
+                    b"",
+                    post_headers
+                )
+                expect_error(
+                    "/api/tasks/cancel",
+                    400,
+                    b"",
+                    post_headers
+                )
+
+                # Invalid request bodies and unknown actions are client errors.
+                expect_error("/api/tasks", 400, b"{", post_headers)
+                expect_error(
+                    "/api/tasks",
+                    400,
+                    json.dumps({"action": "not-a-real-action"}).encode(),
+                    post_headers
+                )
+                expect_error(
+                    "/api/tasks",
+                    400,
+                    json.dumps({"action": "usage", "params": []}).encode(),
+                    post_headers
+                )
+
+                # The existing cross-site request guard also applies here.
+                expect_error(
+                    "/api/tasks",
+                    403,
+                    json.dumps({"action": "usage"}).encode()
+                )
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
+    def test_http_task_api_successful_running_task_cancellation(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(0, os.path.join(d, "task-cancel.db"))
+            started = threading.Event()
+            release = threading.Event()
+
+            def blocking_action(params):
+                started.set()
+                release.wait(10)
+                return {"ok": True}
+
+            srv.application.services.action_registry["http_block"] = (
+                blocking_action
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            headers = {"X-NetLab": "1"}
+
+            def request(path, data=None, request_headers=None):
+                return urllib.request.urlopen(
+                    urllib.request.Request(
+                        url + path,
+                        data,
+                        request_headers or {}
+                    ),
+                    timeout=10
+                )
+
+            try:
+                payload = json.dumps({
+                    "action": "http_block",
+                    "params": {},
+                    "label": "HTTP cancellation test"
+                }).encode()
+
+                with request("/api/tasks", payload, headers) as response:
+                    self.assertEqual(response.status, 202)
+                    submitted = json.loads(response.read())
+
+                task_id = submitted["task_id"]
+
+                # Do not request cancellation until the worker is running.
+                self.assertTrue(
+                    started.wait(5),
+                    "The task did not start within the expected time."
+                )
+
+                try:
+                    with request(
+                        f"/api/tasks/cancel?id={task_id}",
+                        b"",
+                        headers
+                    ) as response:
+                        self.assertEqual(response.status, 202)
+                        cancelled_request = json.loads(response.read())
+
+                    self.assertEqual(
+                        cancelled_request["task_id"],
+                        task_id
+                    )
+                    self.assertTrue(
+                        cancelled_request["cancellation_requested"],
+                        cancelled_request
+                    )
+
+                finally:
+                    # Always release the worker, including on assertion failure.
+                    release.set()
+
+                # Running cancellation is cooperative: it takes effect when
+                # the action returns and the task manager processes the request.
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    with request(f"/api/tasks?id={task_id}") as response:
+                        current = json.loads(response.read())
+
+                    if current["state"] == "cancelled":
+                        break
+
+                    time.sleep(0.05)
+
+                self.assertEqual(current["state"], "cancelled", current)
+
+            finally:
+                release.set()
+                srv.shutdown()
+                srv.server_close()
+
+    def test_http_task_api_queue_full_and_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(0, os.path.join(d, "task-errors.db"))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            payload = json.dumps({"action": "usage"}).encode()
+            headers = {"X-NetLab": "1"}
+
+            def submit():
+                return urllib.request.urlopen(
+                    urllib.request.Request(
+                        url + "/api/tasks",
+                        payload,
+                        headers
+                    ),
+                    timeout=10
+                )
+
+            try:
+                with mock.patch.object(
+                    services.NetLabServices,
+                    "submit_task",
+                    side_effect=task_manager.TaskQueueFullError(
+                        "The task queue is full. Try again later."
+                    )
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        submit()
+                    self.assertEqual(caught.exception.code, 429)
+                    self.assertIn("queue is full", caught.exception.read().decode())
+                    caught.exception.close()
+
+                with mock.patch.object(
+                    services.NetLabServices,
+                    "submit_task",
+                    side_effect=task_manager.TaskManagerClosedError(
+                        "The task manager is shutting down."
+                    )
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        submit()
+                    self.assertEqual(caught.exception.code, 503)
+                    self.assertIn("shutting down", caught.exception.read().decode())
+                    caught.exception.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
     def test_server_disconnects_inactive_request(self):
         with tempfile.TemporaryDirectory() as d:

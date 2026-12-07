@@ -63,6 +63,9 @@ class DesktopLauncherTests(unittest.TestCase):
     def test_launch_starts_local_server_and_opens_dashboard(self):
         desktop.launch()
 
+        self.resolve_storage.assert_called_once_with(
+            mock.ANY, db_override=None, frozen=False
+        )
         self.make_server.assert_called_once_with(
             0,
             self.storage.db_path,
@@ -88,6 +91,14 @@ class DesktopLauncherTests(unittest.TestCase):
         self.server.shutdown.assert_called_once()
         self.thread.join.assert_called_once_with(timeout=10)
         self.server.server_close.assert_called_once()
+
+    def test_frozen_launch_uses_frozen_storage_paths(self):
+        with mock.patch.object(desktop.sys, "frozen", True, create=True):
+            desktop.launch()
+
+        self.resolve_storage.assert_called_once_with(
+            mock.ANY, db_override=None, frozen=True
+        )
 
     def test_window_creation_failure_still_cleans_up(self):
         self.webview.create_window.side_effect = RuntimeError("window failed")

@@ -179,6 +179,64 @@ class StoragePathTests(unittest.TestCase):
                 home=self.home,
             )
 
+    def test_frozen_mode_ignores_legacy_database(self):
+        legacy_db = os.path.join(self.app_dir, "netlab.db")
+        platform_dir = os.path.join(self.root, "Local", "NetLab")
+        self.create_file(legacy_db)
+
+        result = resolve_storage_paths(
+            self.app_dir,
+            environ={"LOCALAPPDATA": os.path.join(self.root, "Local")},
+            system="Windows",
+            home=self.home,
+            frozen=True,
+        )
+
+        self.assertEqual(
+            result.db_path,
+            os.path.join(platform_dir, "netlab.db"),
+        )
+        self.assertEqual(result.data_dir, platform_dir)
+        self.assertTrue(os.path.isfile(legacy_db))
+
+    def test_frozen_mode_uses_existing_platform_database(self):
+        platform_dir = os.path.join(self.root, "Local", "NetLab")
+        platform_db = os.path.join(platform_dir, "netlab.db")
+        legacy_db = os.path.join(self.app_dir, "netlab.db")
+        self.create_file(platform_db)
+        self.create_file(legacy_db)
+
+        result = resolve_storage_paths(
+            self.app_dir,
+            environ={"LOCALAPPDATA": os.path.join(self.root, "Local")},
+            system="Windows",
+            home=self.home,
+            frozen=True,
+        )
+
+        self.assertEqual(result.db_path, platform_db)
+        self.assertEqual(result.data_dir, platform_dir)
+
+    def test_frozen_mode_explicit_database_override_wins(self):
+        explicit_db = os.path.join(self.root, "custom", "chosen.db")
+        legacy_db = os.path.join(self.app_dir, "netlab.db")
+        self.create_file(legacy_db)
+
+        result = resolve_storage_paths(
+            self.app_dir,
+            db_override=explicit_db,
+            environ={"LOCALAPPDATA": os.path.join(self.root, "Local")},
+            system="Windows",
+            home=self.home,
+            frozen=True,
+        )
+
+        self.assertEqual(result.db_path, os.path.abspath(explicit_db))
+        self.assertEqual(
+            result.data_dir,
+            os.path.dirname(os.path.abspath(explicit_db)),
+        )
+
     def test_empty_explicit_database_path_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "cannot be empty"):
             resolve_storage_paths(self.app_dir, db_override="")

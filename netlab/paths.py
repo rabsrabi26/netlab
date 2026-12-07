@@ -45,6 +45,7 @@ def resolve_storage_paths(
     environ=None,
     system=None,
     home=None,
+    frozen=False,
 ):
     """Resolve database and data paths without moving or creating files.
 
@@ -72,6 +73,10 @@ def resolve_storage_paths(
     )
 
     platform_db = os.path.join(data_dir, "netlab.db")
+
+    if frozen:
+        return StoragePaths(db_path=platform_db, data_dir=data_dir)
+
     legacy_db = os.path.join(app_dir, "netlab.db")
 
     platform_exists = os.path.isfile(platform_db)

@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from . import bootstrap, common, discovery, perf
 from .store import Store
+from .task_manager import TaskQueueFullError, TaskManagerClosedError
 
 WEB = os.path.join(os.path.dirname(__file__), "web")
 # Only these files are served; request paths are never turned into file paths.
@@ -80,12 +81,21 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None, data_dir=
         def do_GET(self):
             if not self.local(): return
             u = urlparse(self.path)
-            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
             if u.path in STATIC:
                 name, ctype = STATIC[u.path]
                 with open(os.path.join(WEB, name), "rb") as f:
                     self.send(200, f.read(), ctype + "; charset=utf-8",
                               [("Content-Security-Policy", CSP)])
+            elif u.path == "/api/tasks":
+                if "id" in q:
+                    task_id = q["id"]
+                    if not task_id:
+                        return self.send(400, {"error": "A task ID is required."})
+                    task = service.get_task(task_id)
+                    self.send(200 if task else 404, task or {"error": "Task not found."})
+                else:
+                    self.send(200, {"tasks": service.list_tasks()})
             elif u.path == "/api/info":
                 self.send(200, service.get_info())
             elif u.path == "/api/capabilities":
@@ -106,7 +116,7 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None, data_dir=
             if self.headers.get("X-NetLab") != "1":
                 return self.send(403, {"error": "Missing X-NetLab header."})
             u = urlparse(self.path)
-            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
             kind = u.path.removeprefix("/api/")
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -116,7 +126,43 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None, data_dir=
                 if len(body) != n:
                     return self.send(400, {"error": "Incomplete request body."})
 
-                if kind == "pcap":
+                if kind == "tasks":
+                    p = json.loads(body or b"{}")
+                    if not isinstance(p, dict):
+                        raise ValueError("Request body must be a JSON object.")
+
+                    action = p.get("action")
+                    if not isinstance(action, str) or not action.strip():
+                        raise ValueError("A task action is required.")
+
+                    params = p.get("params", {})
+                    if not isinstance(params, dict):
+                        raise ValueError("Task params must be a JSON object.")
+
+                    label = p.get("label", "")
+                    if not isinstance(label, str):
+                        raise ValueError("Task label must be a string.")
+
+                    task_id = service.submit_task(action, params, label)
+                    return self.send(202, service.get_task(task_id))
+                elif kind == "tasks/cancel":
+                    task_id = q.get("id", "")
+                    if not task_id:
+                        return self.send(400, {"error": "A task ID is required."})
+
+                    task = service.get_task(task_id)
+                    if task is None:
+                        return self.send(404, {"error": "Task not found."})
+
+                    if not service.cancel_task(task_id):
+                        task = service.get_task(task_id)
+                        return self.send(
+                            409,
+                            {"error": "Task is already terminal.", "task": task}
+                        )
+
+                    return self.send(202, service.get_task(task_id))
+                elif kind == "pcap":
                     result = service.analyse_pcap(body)
                     result["run_id"] = service.save_result(
                         kind, q.get("label", ""), result
@@ -133,6 +179,10 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None, data_dir=
                     return self.send(404, {"error": "Unknown action."})
 
                 self.send(200, result)
+            except TaskQueueFullError as e:
+                self.send(429, {"error": str(e)})
+            except TaskManagerClosedError as e:
+                self.send(503, {"error": str(e)})
             except (ValueError, KeyError, TypeError, OSError) as e:
                 self.send(400, {"error": f"Missing field {e}" if isinstance(e, KeyError) else str(e)})
             except Exception:

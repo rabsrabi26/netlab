@@ -253,7 +253,7 @@ const VIEWS = {
   },
   dns: d => [panel("Lookup time per try", barList(d.rows.map(r => ({ name: "Try " + r.try, value: r.ms || 0, text: r.ms == null ? "Failed" : num(r.ms) + " ms" })), "DNS lookup times")),
     findings(d.findings), dataTable(d.rows, "Answers", true)],
-  throughput: d => [tiles(d.rows.map(r => tile(r.direction === "upload" ? "Upload" : "Download", num(r.Mbps), "Mbps", r.direction === "upload" ? "upload" : "download"))),
+  throughput: d => [tiles(...d.rows.map(r => tile(r.direction === "upload" ? "Upload" : "Download", num(r.Mbps), "Mbps", r.direction === "upload" ? "upload" : "download"))),
     panel("Throughput", barList(d.rows.map(r => ({ name: r.direction, value: r.Mbps, text: num(r.Mbps) + " Mbps" })), "Throughput")),
     findings(d.findings), dataTable(d.rows, "Data table")],
   wifi: d => {
@@ -274,7 +274,7 @@ const VIEWS = {
       el("span", { textContent: r.ms == null ? "" : num(r.ms) + " ms" }))))),
     panel("Time to each hop", barList(d.rows.filter(r => r.ms != null).map(r => ({ name: `${r.hop}. ${r.address}`, value: r.ms, text: num(r.ms) + " ms" })), "Hop times")),
     findings(d.findings), dataTable(d.rows, "Data table")],
-  internet: d => [tiles(d.rows.map(r => tile(r.direction === "upload" ? "Upload" : "Download", num(r.Mbps), "Mbps", r.direction === "upload" ? "upload" : "download")),
+  internet: d => [tiles(...d.rows.map(r => tile(r.direction === "upload" ? "Upload" : "Download", num(r.Mbps), "Mbps", r.direction === "upload" ? "upload" : "download")),
       tile("Request time", num(d.request_ms), "ms", "latency"), d.network_type && tile("Network", d.network_type.toUpperCase(), "", "cellular", "", d.operator)),
     findings(d.findings), dataTable(d.rows, "Data table")],
   cellular: d => {
@@ -342,7 +342,16 @@ VIEWS.capture = VIEWS.pcap;
 const render = (kind, data) => (VIEWS[kind] ? VIEWS[kind](data) : [dataTable(data.rows, "Results", true)]).filter(Boolean);
 
 /* ---------- Server calls ---------- */
-async function api(path, opts) { const r = await fetch(path, opts); const j = await r.json(); if (!r.ok) throw Error(j.error || r.statusText); return j; }
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!r.ok) {
+    const error = Error(j.error || r.statusText);
+    error.status = r.status;
+    throw error;
+  }
+  return j;
+}
 const post = (path, body, raw) => api(path, { method: "POST", headers: { "X-NetLab": "1" }, body: raw ? body : JSON.stringify(body) });
 let busy = false;
 async function task(button, status, message, fn) {
@@ -354,6 +363,121 @@ async function task(button, status, message, fn) {
   try { await fn(); status.replaceChildren(); }
   catch (e) { status.className = "status error"; status.replaceChildren(icon("bad"), el("span", { textContent: e.message })); }
   finally { clearInterval(timer); busy = false; button.disabled = !!(button.classList.contains("go") && button.closest(".page")?.querySelector(".platform")); }
+}
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const terminalTaskStates = new Set(["completed", "failed", "cancelled"]);
+
+async function backgroundTask(button, status, kind, params, out) {
+  if (busy) {
+    status.className = "status";
+    status.textContent = "Another test is still running. Wait for it to finish.";
+    return;
+  }
+
+  busy = true;
+  button.disabled = true;
+
+  const started = Date.now();
+  const label = params.label || "";
+  delete params.label;
+
+  const cancel = el("button", { type: "button" }, "Cancel");
+  let taskId = null;
+  let cancelPending = false;
+
+  const showError = message => {
+    status.className = "status error";
+    status.replaceChildren(icon("bad"), el("span", { textContent: message }));
+  };
+
+  cancel.onclick = async () => {
+    if (!taskId || cancelPending || cancel.disabled) return;
+    cancelPending = true;
+    cancel.disabled = true;
+    try {
+      await post("/api/tasks/cancel?id=" + encodeURIComponent(taskId), {});
+      cancel.textContent = "Cancellation requested";
+    } catch (e) {
+      cancel.textContent = "Checking task…";
+    }
+  };
+
+  const updateStatus = snapshot => {
+    const elapsed = Math.round((Date.now() - started) / 1000);
+    const progress = el("progress");
+    if (typeof snapshot.progress === "number") {
+      progress.max = 100;
+      progress.value = snapshot.progress;
+    }
+
+    const description = snapshot.message || snapshot.state;
+    cancel.disabled = cancelPending || terminalTaskStates.has(snapshot.state);
+    status.className = "status";
+    status.replaceChildren(
+      el("span", { textContent: description }),
+      el("span", { textContent: elapsed + " s" }),
+      progress,
+      cancel
+    );
+  };
+
+  try {
+    let snapshot = await post("/api/tasks", {
+      action: kind,
+      params,
+      label
+    });
+
+    taskId = snapshot.task_id;
+    if (!taskId) throw Error("The server did not return a task ID.");
+
+    updateStatus(snapshot);
+
+    let pollDelay = 750;
+    let pollErrors = 0;
+
+    while (!terminalTaskStates.has(snapshot.state)) {
+      await delay(pollDelay);
+
+      try {
+        snapshot = await api("/api/tasks?id=" + encodeURIComponent(taskId));
+        pollErrors = 0;
+        pollDelay = 750;
+        updateStatus(snapshot);
+      } catch (e) {
+        if (e.status && e.status < 500 && e.status !== 408 && e.status !== 429) {
+          throw e;
+        }
+
+        pollErrors += 1;
+        pollDelay = Math.min(5000, 750 * (2 ** Math.min(pollErrors, 3)));
+
+        status.className = "status";
+        status.replaceChildren(
+          el("span", { textContent: "Connection interrupted. Reconnecting…" }),
+          el("span", { textContent: Math.round((Date.now() - started) / 1000) + " s" }),
+          el("span", { textContent: "Task ID: " + taskId }),
+          cancel
+        );
+      }
+    }
+
+    if (snapshot.state === "completed") {
+      status.replaceChildren();
+      out.replaceChildren(...render(kind, snapshot.result));
+    } else if (snapshot.state === "failed") {
+      throw Error(snapshot.error?.message || "The task failed.");
+    } else {
+      status.className = "status";
+      status.textContent = "Task cancelled.";
+    }
+  } catch (e) {
+    showError(e.message || "The task could not be completed.");
+  } finally {
+    busy = false;
+    button.disabled = !!(button.classList.contains("go") && button.closest(".page")?.querySelector(".platform"));
+  }
 }
 
 /* ---------- Pages ---------- */
@@ -409,11 +533,10 @@ function formPage(kind, page) {
   const form = el("form", { className: "form" }, fields, button);
   form.onsubmit = e => {
     e.preventDefault();
-    task(button, status, "Running. This can take a few minutes.", async () => {
-      const p = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
-      if ("ports" in p) p.ports = p.ports === "yes";
-      out.replaceChildren(); out.replaceChildren(...render(kind, await post("/api/" + kind, p)));
-    });
+    const p = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+    if ("ports" in p) p.ports = p.ports === "yes";
+    out.replaceChildren();
+    backgroundTask(button, status, kind, p, out);
   };
   return [el("div", { className: "panel controls" }, form, page.hint && el("p", { className: "hint", textContent: page.hint })),
     page.extra && page.extra(), status, out].filter(Boolean);

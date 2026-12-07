@@ -1,5 +1,6 @@
 """Framework-independent application services for NetLab."""
 
+import copy
 import os
 
 from .task_manager import TaskManager
@@ -43,6 +44,26 @@ class NetLabServices:
     def close(self, timeout=10):
         """Stop the background task manager."""
         return self.task_manager.shutdown(timeout)
+
+    def submit_task(self, action, params=None, label=""):
+        """Queue an application action and return its task ID."""
+        if action not in self.action_registry:
+            raise ValueError(f"Unknown action: {action}")
+
+        task_params = copy.deepcopy(params if params is not None else {})
+        return self.task_manager.start(action, task_params, label)
+
+    def get_task(self, task_id):
+        """Return a task snapshot, or None if the task is unknown."""
+        return self.task_manager.get(task_id)
+
+    def list_tasks(self):
+        """Return snapshots of all tasks known to this service."""
+        return self.task_manager.list_tasks()
+
+    def cancel_task(self, task_id):
+        """Request cancellation of a known non-terminal task."""
+        return self.task_manager.cancel(task_id)
 
     def _capture(self, params):
         os.makedirs(self.captures_dir, exist_ok=True)

@@ -1,6 +1,7 @@
 """Desktop application launcher using the existing local dashboard."""
 
 import os
+import sys
 import threading
 import time
 from urllib.error import URLError
@@ -41,7 +42,12 @@ def launch(db_path=None):
         ) from error
 
     project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    storage = resolve_storage_paths(project_dir, db_override=db_path)
+    frozen = bool(getattr(sys, "frozen", False))
+    storage = resolve_storage_paths(
+        project_dir,
+        db_override=db_path,
+        frozen=frozen,
+    )
 
     srv = server.make_server(
         0,

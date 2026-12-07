@@ -12,8 +12,15 @@ TERMUX_HELP = ("Install the Termux:API app from the same source as Termux (F-Dro
 def run(cmd, timeout=30):
     """Run a command without a shell. Returns (exit_code, output)."""
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL,
-                           env={**os.environ, "LC_ALL": "C"})
+        kwargs = {
+            "capture_output": True,
+            "timeout": timeout,
+            "stdin": subprocess.DEVNULL,
+            "env": {**os.environ, "LC_ALL": "C"},
+        }
+        if IS_WINDOWS:
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        p = subprocess.run(cmd, **kwargs)
     except FileNotFoundError:
         return 127, f"command not found: {cmd[0]}"
     except subprocess.TimeoutExpired:

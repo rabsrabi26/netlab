@@ -2,6 +2,8 @@
 
 import os
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -90,6 +92,109 @@ class NetLabServicesTests(unittest.TestCase):
         self.assertEqual(kind, "dns")
         self.assertEqual(label, "DNS check")
         self.assertEqual(data, expected)
+
+    def test_submit_task_dispatches_and_persists_result(self):
+        expected = {"resolved": True}
+
+        with mock.patch.object(
+            services.perf,
+            "dns_test",
+            return_value=expected,
+        ) as dns_test:
+            task_id = self.app.submit_task(
+                "dns",
+                {"host": "example.com"},
+                "Background DNS check",
+            )
+
+            snapshot = self._wait_for_task_state(task_id, "completed")
+
+        dns_test.assert_called_once_with("example.com")
+        self.assertEqual(snapshot["result"]["resolved"], True)
+        self.assertEqual(snapshot["result"]["run_id"], 41)
+        self.assertEqual(self.app.get_task(task_id)["state"], "completed")
+        self.assertEqual(
+            [task["task_id"] for task in self.app.list_tasks()],
+            [task_id],
+        )
+        self.assertEqual(len(self.store.saved), 1)
+
+    def test_submit_task_rejects_unknown_action(self):
+        with self.assertRaisesRegex(ValueError, "Unknown action"):
+            self.app.submit_task("not-a-real-action")
+
+        self.assertEqual(self.app.list_tasks(), [])
+
+    def test_submit_task_copies_nested_parameters(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def handler(params):
+            started.set()
+            if not release.wait(2):
+                raise RuntimeError("test handler timed out")
+            return {"value": params["nested"]["value"]}
+
+        self.app.action_registry["test_copy"] = handler
+        params = {"nested": {"value": "original"}}
+
+        try:
+            task_id = self.app.submit_task("test_copy", params)
+            self.assertTrue(started.wait(2))
+
+            params["nested"]["value"] = "changed"
+            release.set()
+
+            snapshot = self._wait_for_task_state(task_id, "completed")
+            self.assertEqual(snapshot["result"]["value"], "original")
+        finally:
+            release.set()
+
+    def test_cancel_task_requests_running_task_cancellation(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def handler(params):
+            started.set()
+            if not release.wait(2):
+                raise RuntimeError("test handler timed out")
+            return {"finished": True}
+
+        self.app.action_registry["test_blocking"] = handler
+
+        try:
+            task_id = self.app.submit_task("test_blocking")
+            self.assertTrue(started.wait(2))
+
+            self.assertTrue(self.app.cancel_task(task_id))
+            snapshot = self.app.get_task(task_id)
+            self.assertEqual(snapshot["state"], "running")
+            self.assertTrue(snapshot["cancellation_requested"])
+
+            release.set()
+            snapshot = self._wait_for_task_state(task_id, "cancelled")
+            self.assertEqual(snapshot["state"], "cancelled")
+        finally:
+            release.set()
+
+    def test_task_lookup_and_cancellation_handle_unknown_ids(self):
+        self.assertIsNone(self.app.get_task("unknown"))
+        self.assertFalse(self.app.cancel_task("unknown"))
+        self.assertEqual(self.app.list_tasks(), [])
+
+    def _wait_for_task_state(self, task_id, expected, timeout=3):
+        deadline = time.monotonic() + timeout
+
+        while time.monotonic() < deadline:
+            snapshot = self.app.get_task(task_id)
+            if snapshot is not None and snapshot["state"] == expected:
+                return snapshot
+            time.sleep(0.005)
+
+        self.fail(
+            f"Task {task_id} did not reach state {expected!r} "
+            f"within {timeout} seconds."
+        )
 
     def test_result_label_is_limited_to_100_characters(self):
         self.app.action_registry["test"] = lambda params: {"ok": True}
