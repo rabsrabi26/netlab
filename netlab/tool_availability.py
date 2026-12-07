@@ -112,15 +112,22 @@ def evaluate(capability_data):
                     _state_for(capability_id, index)
                     for capability_id in alternatives
                 ]
-                best_state = min(
-                    (item[0] for item in alternatives_found),
-                    key=lambda item: _STATE_PRIORITY[item],
-                )
+                alternative_states = [item[0] for item in alternatives_found]
+                if alternative_states and alternative_states[0] == "available":
+                    best_state = "available"
+                elif "available" in alternative_states or "limited" in alternative_states:
+                    # A fallback works, but the preferred implementation is missing.
+                    best_state = "limited"
+                else:
+                    best_state = min(
+                        alternative_states,
+                        key=lambda item: _STATE_PRIORITY[item],
+                    )
                 states.append(best_state)
                 if best_state != "available":
                     reasons.extend(
                         reason for item_state, reason in alternatives_found
-                        if item_state == best_state
+                        if item_state != "available"
                     )
 
             for capability_id in definition.get("optional", ()):
