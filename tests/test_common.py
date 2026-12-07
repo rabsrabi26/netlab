@@ -12,6 +12,8 @@ class CommonRunTests(unittest.TestCase):
         )
 
         with mock.patch.object(common, "IS_WINDOWS", True), mock.patch.object(
+            common, "_output_encoding", return_value="utf-8"
+        ), mock.patch.object(
             common.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True
         ), mock.patch.object(
             common.subprocess, "run", return_value=result

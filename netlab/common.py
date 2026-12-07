@@ -9,6 +9,10 @@ PLATFORM = ENVIRONMENT.os_name
 TERMUX_HELP = ("Install the Termux:API app from the same source as Termux (F-Droid), run 'pkg install termux-api', "
                "then allow its Location and Phone permissions in Android settings.")
 
+def _output_encoding():
+    """Return the platform-specific encoding for command output."""
+    return "oem" if IS_WINDOWS else "utf-8"
+
 def run(cmd, timeout=30):
     """Run a command without a shell. Returns (exit_code, output)."""
     try:
@@ -27,7 +31,7 @@ def run(cmd, timeout=30):
         return 124, f"timed out: {cmd[0]}"
     except OSError as e:
         return 126, f"cannot run {cmd[0]}: {e}"
-    enc = "oem" if IS_WINDOWS else "utf-8"
+    enc = _output_encoding()
     return p.returncode, (p.stdout + p.stderr).decode(enc, "replace")
 
 def termux(command, *args, timeout=25):
