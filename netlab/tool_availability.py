@@ -16,7 +16,7 @@ TOOL_DEFINITIONS = (
     {"id": "capture", "name": "Capture", "requires": ("capture.live",)},
     {"id": "wifi", "name": "Wi-Fi", "requires": ("wifi.scan",)},
     # Heatmaps also accept manually entered signal measurements.
-    {"id": "survey", "name": "Heatmap", "requires": ("wifi.scan",),
+    {"id": "survey", "name": "Heatmap", "optional": ("wifi.scan",),
      "fallback_reason": "Wi-Fi scanning may be unavailable; manual signal entry remains possible."},
     {"id": "cellular", "name": "Signal", "requires": ("cellular.signal",),
      "platforms": ("android",)},
@@ -123,6 +123,12 @@ def evaluate(capability_data):
                         if item_state == best_state
                     )
 
+            for capability_id in definition.get("optional", ()):
+                optional_state, optional_reason = _state_for(capability_id, index)
+                if optional_state != "available":
+                    states.append("limited")
+                    reasons.append(optional_reason)
+
             state = _combine(states)
 
         if state == "available":
@@ -139,6 +145,7 @@ def evaluate(capability_data):
             "available": state in ("available", "limited"),
             "reason": reason,
             "requirements": list(definition.get("requires", ())),
+            "optional": list(definition.get("optional", ())),
             "platforms": list(supported_platforms or ()),
         })
 
