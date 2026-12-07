@@ -257,8 +257,37 @@ def detect():
         "Offline packet-file analysis is supported by NetLab."
     ))
 
-    # SNMP and throughput use standard Python networking sockets.
+    # Socket and resolver primitives used by tools with protocol fallbacks.
     sockets_available = hasattr(socket, "AF_INET")
+    tcp_available = sockets_available and hasattr(socket, "SOCK_STREAM")
+    udp_available = sockets_available and hasattr(socket, "SOCK_DGRAM")
+
+    rows.append(_record(
+        "network.tcp",
+        "TCP sockets",
+        "available" if tcp_available else "unsupported",
+        "TCP sockets are supported by this Python runtime."
+        if tcp_available else
+        "TCP sockets are unavailable in this Python runtime."
+    ))
+
+    rows.append(_record(
+        "network.udp",
+        "UDP sockets",
+        "available" if udp_available else "unsupported",
+        "UDP sockets are supported by this Python runtime."
+        if udp_available else
+        "UDP sockets are unavailable in this Python runtime."
+    ))
+
+    rows.append(_record(
+        "network.dns",
+        "System DNS resolver",
+        "available" if callable(getattr(socket, "getaddrinfo", None)) else "unsupported",
+        "The system resolver interface is available; actual lookups are checked when used."
+        if callable(getattr(socket, "getaddrinfo", None)) else
+        "The system resolver interface is unavailable in this Python runtime."
+    ))
 
     rows.append(_record(
         "snmp.poll",
