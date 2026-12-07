@@ -25,14 +25,31 @@ class ToolAvailabilityTests(unittest.TestCase):
                 self.assertEqual(tools[tool_id]["status"], "available")
                 self.assertIn(tool_id, result["main_navigation"])
 
-    def test_latency_uses_tcp_when_ping_is_unsupported(self):
+    def test_latency_uses_tcp_fallback_when_ping_is_unsupported(self):
         result = tool_availability.evaluate(capabilities(
             **{"network.ping": "unsupported", "network.tcp": "available"}
         ))
         tools = {item["id"]: item for item in result["tools"]}
 
-        self.assertEqual(tools["latency"]["status"], "available")
+        self.assertEqual(tools["latency"]["status"], "limited")
         self.assertIn("latency", result["main_navigation"])
+
+    def test_latency_is_available_when_preferred_ping_path_works(self):
+        result = tool_availability.evaluate(capabilities(
+            **{"network.ping": "available", "network.tcp": "available"}
+        ))
+        tools = {item["id"]: item for item in result["tools"]}
+
+        self.assertEqual(tools["latency"]["status"], "available")
+
+    def test_heatmap_remains_available_with_manual_signal_fallback(self):
+        result = tool_availability.evaluate(capabilities(
+            **{"wifi.scan": "unsupported"}
+        ))
+        tools = {item["id"]: item for item in result["tools"]}
+
+        self.assertEqual(tools["survey"]["status"], "limited")
+        self.assertIn("survey", result["main_navigation"])
 
     def test_latency_is_limited_when_only_limited_fallback_exists(self):
         result = tool_availability.evaluate(capabilities(
