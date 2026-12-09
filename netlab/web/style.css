@@ -41,6 +41,10 @@ a{color:var(--accent)}
 #nav button svg{color:var(--c)}
 #nav button:hover{background:#ffffff12}
 #nav button[aria-current=page]{background:#ffffff1c;border-left-color:var(--c);font-weight:600}
+#nav .nav-status{display:block;margin-left:auto;font-size:10px;line-height:1.2;color:var(--rack-mut);white-space:nowrap}
+#nav .unavailable-tool{opacity:.9}
+#nav .all-tools{margin-top:18px}
+.availability-note p{margin:7px 0 0;color:var(--mut);font-size:13px}
 .consent{margin-top:auto;font-size:12px;color:var(--rack-mut);padding:0 8px}
 .wired{--c:var(--wired)}.wifi{--c:var(--wifi)}.data{--c:var(--data)}.mobile{--c:var(--mobile)}.help{--c:var(--help)}.home{--c:#fff}
 

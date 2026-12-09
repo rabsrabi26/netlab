@@ -801,6 +801,22 @@ function renderCapabilityList(data) {
   );
 }
 
+function loadCapabilities() {
+  if (!capabilityRequest) {
+    capabilityRequest = api("/api/capabilities").then(
+      data => {
+        capabilityData = data;
+        return data;
+      },
+      error => {
+        capabilityError = error;
+        return null;
+      }
+    );
+  }
+  return capabilityRequest;
+}
+
 function deviceCapabilitiesPanel() {
   const loading = el("p", {
     className: "hint",
@@ -822,18 +838,7 @@ function deviceCapabilitiesPanel() {
     return box;
   }
 
-  if (!capabilityRequest) {
-    capabilityRequest = api("/api/capabilities").then(
-      data => {
-        capabilityData = data;
-        return data;
-      },
-      error => {
-        capabilityError = error;
-        return null;
-      }
-    );
-  }
+  loadCapabilities();
 
   capabilityRequest.then(data => {
     if (!loading.isConnected) return;
@@ -852,8 +857,11 @@ function deviceCapabilitiesPanel() {
 }
 function overviewPage() {
   const body = el("div", { className: "out" });
+  const mainNavigation = capabilityData?.tools?.main_navigation;
   const shortcuts = [["discovery", "Find devices"], ["latency", "Check latency"], ["wifi", "Scan Wi-Fi"],
-    info.platform === "android" ? ["cellular", "Check mobile signal"] : ["pcap", "Open a capture"], ["internet", "Test internet speed"], ["doctor", "Something not working?"]];
+    info.platform === "android" ? ["cellular", "Check mobile signal"] : ["pcap", "Analyze a capture file"],
+    ["internet", "Test internet speed"], ["doctor", "Something not working?"]]
+    .filter(([key]) => !Array.isArray(mainNavigation) || mainNavigation.includes(key));
   const quick = el("div", { className: "quick" }, shortcuts.map(([k, text]) => {
     const b = el("button", { className: PAGES[k].group }, icon(PAGES[k].ico), el("strong", { textContent: text }), el("small", { textContent: PAGES[k].about }));
     b.onclick = () => go(k); return b;
@@ -885,6 +893,7 @@ function go(key) {
   for (const b of $("#nav").querySelectorAll("button")) b.toggleAttribute("aria-current", false);
   const current = $(`#nav-${key}`); current.setAttribute("aria-current", "page"); current.scrollIntoView({ block: "nearest", inline: "nearest" });
   const page = PAGES[key];
+  if (!page) return;
   if (!built[key]) {
     built[key] = el("section", { id: "page-" + key, className: "page " + page.group },
       el("header", { className: "title " + page.group }, el("div", { className: "badge" }, icon(page.ico)),
@@ -918,22 +927,81 @@ function applyInfo() {
   }
   for (const [key, page] of Object.entries(PAGES)) {
     const section = built[key];
-    if (!section || section.querySelector(".platform")) continue;
-    let note = "";
-    if (key === "capture" && !info.capture) note = info.capture_note;
-    if ((page.android || key === "coverage") && info.platform !== "android") note = "This needs an Android phone running NetLab in Termux. It cannot work on this computer.";
-    if (!note) continue;
-    section.children[0].after(el("div", { className: "panel platform" }, icon("info"), el("p", { textContent: note })));
-    section.querySelectorAll(".go").forEach(b => b.disabled = true);
+    if (!section) continue;
+    if (!section.querySelector(".platform")) {
+      let note = "";
+      if (key === "capture" && !info.capture) note = info.capture_note;
+      if ((page.android || key === "coverage") && info.platform !== "android") note = "This needs an Android phone running NetLab in Termux. It cannot work on this computer.";
+      if (note) {
+        section.children[0].after(el("div", { className: "panel platform" }, icon("info"), el("p", { textContent: note })));
+        section.querySelectorAll(".go").forEach(b => b.disabled = true);
+      }
+    }
+
+    const tool = capabilityData?.tools?.tools?.find(item => item.id === key);
+    if (tool && !["available", "limited"].includes(tool.status) &&
+        !section.querySelector(".availability-note")) {
+      const heading = tool.status === "unsupported" ? "Unsupported on this device" : "Setup required";
+      const note = el("div", { className: "panel availability-note", role: "note" },
+        el("strong", { textContent: heading }),
+        el("p", { textContent: tool.reason || "This tool's prerequisites are not currently available." }));
+      section.children[0].after(note);
+      if (tool.status === "unsupported") {
+        section.querySelectorAll(".go").forEach(b => b.disabled = true);
+      }
+    }
   }
 }
-let group = "";
 const GROUPS = { wired: "Wired", wifi: "Wi-Fi", mobile: "Mobile", data: "Research data", help: "Help" };
-for (const [key, page] of Object.entries(PAGES)) {
-  if (page.group !== group && GROUPS[page.group]) $("#nav").append(el("div", { className: "group " + page.group, textContent: GROUPS[page.group] }));
-  group = page.group;
-  const b = el("button", { id: "nav-" + key, className: page.group, type: "button" }, icon(page.ico), page.title);
-  b.onclick = () => go(key); $("#nav").append(b);
+function renderNavigation() {
+  const nav = $("#nav");
+  nav.replaceChildren();
+
+  const evaluated = capabilityData?.tools;
+  const statusById = new Map((evaluated?.tools || []).map(item => [item.id, item]));
+  const mainIds = evaluated?.main_navigation || Object.keys(PAGES);
+  const unavailableIds = evaluated
+    ? evaluated.all_tools.filter(id => !mainIds.includes(id) && PAGES[id])
+    : [];
+
+  const addGroup = (name, groupClass) => nav.append(
+    el("div", { className: "group " + (groupClass || "all-tools"), textContent: name })
+  );
+
+  const addTool = (key, unavailable = false) => {
+    const page = PAGES[key];
+    if (!page) return;
+    const status = statusById.get(key);
+    const b = el("button", {
+      id: "nav-" + key,
+      className: page.group + (unavailable ? " unavailable-tool" : ""),
+      type: "button",
+      title: unavailable && status ? status.reason : page.about
+    }, icon(page.ico), page.title);
+
+    if (unavailable && status) {
+      const label = status.status === "unsupported" ? "Unsupported" : "Setup needed";
+      b.append(el("small", { className: "nav-status", textContent: label }));
+    }
+    b.onclick = () => go(key);
+    nav.append(b);
+  };
+
+  let group = "";
+  for (const key of mainIds) {
+    const page = PAGES[key];
+    if (!page) continue;
+    if (page.group !== group && GROUPS[page.group]) {
+      addGroup(GROUPS[page.group], page.group);
+    }
+    group = page.group;
+    addTool(key);
+  }
+
+  if (unavailableIds.length) {
+    addGroup("All tools", "all-tools");
+    for (const key of unavailableIds) addTool(key, true);
+  }
 }
 const store = { get() { try { return localStorage.getItem("netlab-theme"); } catch { return null; } }, set(v) { try { localStorage.setItem("netlab-theme", v); } catch { /* optional */ } } };
 function setTheme(t) {
@@ -945,5 +1013,14 @@ function setTheme(t) {
 let theme = ["light", "dark"].includes(store.get()) ? store.get() : "auto";
 setTheme(theme);
 $("#theme").onclick = () => { theme = { auto: "light", light: "dark", dark: "auto" }[theme]; setTheme(theme); };
-go("overview");
-api("/api/info").then(i => { info = i; $("#ver").textContent = "v" + i.version; applyInfo(); if (!built.overview.hidden) go("overview"); }).catch(() => {});
+Promise.all([loadCapabilities(), api("/api/info")]).then(([detected, i]) => {
+  info = i;
+  $("#ver").textContent = "v" + i.version;
+  renderNavigation();
+  go("overview");
+  applyInfo();
+}).catch(() => {
+  // Keep the full interface usable if capability detection or metadata fails.
+  renderNavigation();
+  go("overview");
+});

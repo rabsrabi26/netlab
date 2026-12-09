@@ -8,6 +8,7 @@ from .task_manager import TaskManager
 from . import (
     __version__,
     capabilities,
+    tool_availability,
     common,
     discovery,
     doctor,
@@ -186,7 +187,9 @@ class NetLabServices:
         }
 
     def get_capabilities(self):
-        return capabilities.detect()
+        detected = capabilities.detect()
+        detected["tools"] = tool_availability.evaluate(detected)
+        return detected
 
     def get_history(self):
         return self.store.list()
