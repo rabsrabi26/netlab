@@ -1,5 +1,5 @@
 """pcap / pcapng reader, protocol summary and findings. Live capture on Linux and Windows."""
-import io, os, socket, struct, time
+import io, os, shutil, socket, struct, tempfile, time
 from collections import Counter
 from .common import run, finding, IS_WINDOWS, IS_ANDROID
 from .wlanframes import WlanStats
@@ -250,16 +250,31 @@ def analyse_bytes(data):
         a.add(*pkt)
     return a.result()
 
+def _is_windows_admin():
+    """Return whether this process has an elevated Windows token."""
+    import ctypes
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
 def can_capture():
     """(possible, explanation) for live capture on this system."""
     if IS_ANDROID:
         return False, ("Android does not let ordinary apps capture packets. Record with the free PCAPdroid app, "
                        "then open the file in Packets.")
     if IS_WINDOWS:
-        import ctypes
-        if not ctypes.windll.shell32.IsUserAnAdmin():
-            return False, ("Close NetLab, then right-click start-windows.bat and choose 'Run as administrator' "
-                           "(or run it from an administrator terminal).")
+        if not shutil.which("pktmon"):
+            return False, (
+                "The Windows pktmon tool was not found. Live capture is unavailable "
+                "on this Windows installation."
+            )
+        if not _is_windows_admin():
+            return False, (
+                "Close NetLab, then right-click start-windows.bat and choose "
+                "'Run as administrator' (or run it from an administrator terminal)."
+            )
         return True, "Uses the pktmon tool built into Windows. The interface box is ignored."
     if not hasattr(socket, "AF_PACKET"):
         return False, "Live capture is not available on this system. Capture with Wireshark or tcpdump instead."
@@ -267,7 +282,10 @@ def can_capture():
         return False, "Live capture needs root: sudo python3 run.py"
     return True, "Captures from the chosen interface, or all of them."
 
-def capture_windows(seconds, save_to):
+def capture_windows(seconds, save_to=None):
+    if not save_to:
+        temp_dir = tempfile.mkdtemp(prefix="netlab-capture-")
+        save_to = os.path.join(temp_dir, "capture.pcapng")
     base = os.path.splitext(save_to)[0]
     etl, out_file = base + ".etl", base + ".pcapng"
     code, out = run(["pktmon", "start", "--capture", "--comp", "nics", "--pkt-size", "0", "--file-name", etl], 30)

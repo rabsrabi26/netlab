@@ -857,8 +857,11 @@ function deviceCapabilitiesPanel() {
 }
 function overviewPage() {
   const body = el("div", { className: "out" });
+  const mainNavigation = capabilityData?.tools?.main_navigation;
   const shortcuts = [["discovery", "Find devices"], ["latency", "Check latency"], ["wifi", "Scan Wi-Fi"],
-    info.platform === "android" ? ["cellular", "Check mobile signal"] : ["pcap", "Open a capture"], ["internet", "Test internet speed"], ["doctor", "Something not working?"]];
+    info.platform === "android" ? ["cellular", "Check mobile signal"] : ["pcap", "Analyze a capture file"],
+    ["internet", "Test internet speed"], ["doctor", "Something not working?"]]
+    .filter(([key]) => !Array.isArray(mainNavigation) || mainNavigation.includes(key));
   const quick = el("div", { className: "quick" }, shortcuts.map(([k, text]) => {
     const b = el("button", { className: PAGES[k].group }, icon(PAGES[k].ico), el("strong", { textContent: text }), el("small", { textContent: PAGES[k].about }));
     b.onclick = () => go(k); return b;

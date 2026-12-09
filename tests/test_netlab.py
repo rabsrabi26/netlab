@@ -203,7 +203,7 @@ class Tests(unittest.TestCase):
                 self.assertTrue(call(asset))
             capability_data = json.loads(call("/api/capabilities"))
             self.assertEqual(capability_data["platform"], common.PLATFORM)
-            self.assertEqual(len(capability_data["capabilities"]), 13)
+            self.assertEqual(len(capability_data["capabilities"]), 16)
 
             capability_ids = [
                 item["id"] for item in capability_data["capabilities"]

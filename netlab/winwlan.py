@@ -27,10 +27,54 @@ def decode_entry(address):
 
 def _check(code):
     if code == 5:
-        raise PermissionError("Windows blocked the Wi-Fi scan. Turn on Settings > Privacy & security > Location, "
-                              "including 'Let desktop apps access your location', then try again.")
+        raise PermissionError(
+            "Windows denied access to WLAN information. Check Windows WLAN access "
+            "policies and, when scanning, Settings > Privacy & security > Location, "
+            "including 'Let desktop apps access your location'."
+        )
     if code:
-        raise OSError(f"Windows WLAN API error {code}")
+        error = OSError(f"Windows WLAN API error {code}")
+        error.winerror = code
+        raise error
+
+def interfaces():
+    """Return Windows WLAN interfaces without scanning or requesting scan results."""
+    api = C.WinDLL("wlanapi")
+    handle, version, void = C.c_void_p(), C.c_uint32(), C.c_void_p
+
+    api.WlanOpenHandle.argtypes = [
+        C.c_uint32, void, C.POINTER(C.c_uint32), C.POINTER(void)
+    ]
+    api.WlanOpenHandle.restype = C.c_uint32
+    api.WlanCloseHandle.argtypes = [void, void]
+    api.WlanCloseHandle.restype = C.c_uint32
+    api.WlanEnumInterfaces.argtypes = [void, void, C.POINTER(void)]
+    api.WlanEnumInterfaces.restype = C.c_uint32
+    api.WlanFreeMemory.argtypes = [void]
+    api.WlanFreeMemory.restype = None
+
+    _check(api.WlanOpenHandle(2, None, C.byref(version), C.byref(handle)))
+    try:
+        plist = void()
+        _check(api.WlanEnumInterfaces(handle, None, C.byref(plist)))
+        if not plist.value:
+            return []
+
+        try:
+            count = C.c_uint32.from_address(plist.value).value
+            result = []
+            for i in range(count):
+                address = plist.value + 8 + i * C.sizeof(InterfaceInfo)
+                info = InterfaceInfo.from_buffer_copy(
+                    C.string_at(address, C.sizeof(InterfaceInfo))
+                )
+                result.append({"state": int(info.state)})
+            return result
+        finally:
+            api.WlanFreeMemory(plist)
+    finally:
+        api.WlanCloseHandle(handle, None)
+
 
 def scan(wait=4.0):
     api = C.WinDLL("wlanapi")

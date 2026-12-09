@@ -12,7 +12,7 @@ TOOL_DEFINITIONS = (
     {"id": "traceroute", "name": "Traceroute", "requires": ("network.traceroute",)},
     {"id": "throughput", "name": "Speed", "requires": ("network.tcp",)},
     {"id": "snmp", "name": "SNMP", "requires": ("network.udp",)},
-    {"id": "pcap", "name": "Packets", "requires": ("capture.offline",)},
+    {"id": "pcap", "name": "Packets"},
     {"id": "capture", "name": "Capture", "requires": ("capture.live",)},
     {"id": "wifi", "name": "Wi-Fi", "requires": ("wifi.scan",)},
     # Heatmaps also accept manually entered signal measurements.

@@ -4,7 +4,7 @@ import os
 import shutil
 import socket
 
-from . import common, discovery, pcap
+from . import common, discovery, pcap, winwlan
 
 
 STATUSES = {
@@ -42,6 +42,56 @@ def _route_ip():
         return discovery.route_ip()
     except Exception:
         return None
+
+
+def _windows_wifi_capability():
+    """Assess WLAN adapter/API availability without initiating a Wi-Fi scan."""
+    try:
+        adapters = winwlan.interfaces()
+    except PermissionError as exc:
+        return (
+            "permission_required",
+            str(exc),
+            ["Windows WLAN access permission"]
+        )
+    except OSError as exc:
+        code = getattr(exc, "winerror", None)
+        if code == 50:
+            return (
+                "unsupported",
+                "The Windows WLAN API is not supported on this device.",
+                ["A Windows WLAN-compatible adapter"]
+            )
+        if code in (126, 127):
+            return (
+                "unsupported",
+                "The Windows WLAN API is not available on this system.",
+                ["Windows WLAN API"]
+            )
+        if code == 1062:
+            return (
+                "unavailable",
+                "The WLAN AutoConfig service is not running. Start the WLAN AutoConfig service and try again.",
+                ["WLAN AutoConfig service"]
+            )
+        return (
+            "unavailable",
+            f"Could not enumerate Windows WLAN interfaces: {exc}",
+            ["Working Windows WLAN service and adapter"]
+        )
+
+    if not adapters:
+        return (
+            "unsupported",
+            "Windows reported no Wi-Fi adapter.",
+            ["A compatible Wi-Fi adapter"]
+        )
+
+    return (
+        "limited",
+        "A Windows Wi-Fi adapter is present. Scan permissions and radio state are checked when Wi-Fi scanning is used.",
+        ["Wi-Fi and Windows Location permissions, when required"]
+    )
 
 
 def detect():
@@ -144,12 +194,7 @@ def detect():
         )
         wifi_requirements = ["Termux:API", "Wi-Fi and Location permissions"]
     elif common.IS_WINDOWS:
-        wifi_status = "limited"
-        wifi_reason = (
-            "Windows WLAN scanning is supported. Adapter presence, WLAN "
-            "service state, and Location permissions are checked when scanning."
-        )
-        wifi_requirements = ["A compatible Wi-Fi adapter"]
+        wifi_status, wifi_reason, wifi_requirements = _windows_wifi_capability()
     elif _command("nmcli"):
         wifi_status = "limited"
         wifi_reason = (
@@ -224,6 +269,9 @@ def detect():
             capture_status = "available"
             capture_requirements = []
         elif common.IS_ANDROID:
+            capture_status = "unsupported"
+            capture_requirements = []
+        elif common.IS_WINDOWS and not _command("pktmon"):
             capture_status = "unsupported"
             capture_requirements = []
         elif common.IS_WINDOWS:
