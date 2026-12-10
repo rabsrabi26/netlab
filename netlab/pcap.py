@@ -283,32 +283,54 @@ def can_capture():
     return True, "Captures from the chosen interface, or all of them."
 
 def capture_windows(seconds, save_to=None):
+    temp_dir = None
     if not save_to:
         temp_dir = tempfile.mkdtemp(prefix="netlab-capture-")
         save_to = os.path.join(temp_dir, "capture.pcapng")
+
     base = os.path.splitext(save_to)[0]
     etl, out_file = base + ".etl", base + ".pcapng"
-    code, out = run(["pktmon", "start", "--capture", "--comp", "nics", "--pkt-size", "0", "--file-name", etl], 30)
-    if code != 0:
-        raise ValueError("pktmon could not start: " + " ".join(out.split())[:300] +
-                         " If a capture is already running, stop it with: pktmon stop")
-    try:
-        time.sleep(seconds)
-    finally:
-        run(["pktmon", "stop"], 60)
-    code, out = run(["pktmon", "etl2pcap", etl, "--out", out_file], 120)
-    if code != 0 or not os.path.exists(out_file):
-        raise ValueError("pktmon could not convert the capture: " + " ".join(out.split())[:300])
-    try:
-        os.remove(etl)
-    except OSError:
-        pass
-    a = Analyzer()
-    with open(out_file, "rb") as f:
-        for pkt in read_packets(f):
-            a.add(*pkt)
-    return a.result(), out_file
 
+    try:
+        code, out = run([
+            "pktmon", "start", "--capture", "--comp", "nics",
+            "--pkt-size", "0", "--file-name", etl
+        ], 30)
+        if code != 0:
+            raise ValueError(
+                "pktmon could not start: " + " ".join(out.split())[:300] +
+                " If a capture is already running, stop it with: pktmon stop"
+            )
+
+        try:
+            time.sleep(seconds)
+        finally:
+            run(["pktmon", "stop"], 60)
+
+        code, out = run(["pktmon", "etl2pcap", etl, "--out", out_file], 120)
+        if code != 0 or not os.path.exists(out_file):
+            raise ValueError(
+                "pktmon could not convert the capture: " +
+                " ".join(out.split())[:300]
+            )
+
+        a = Analyzer()
+        with open(out_file, "rb") as f:
+            for pkt in read_packets(f):
+                a.add(*pkt)
+
+        return a.result(), out_file
+
+    except Exception:
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+    finally:
+        try:
+            os.remove(etl)
+        except OSError:
+            pass
 def capture(interface, seconds=10, save_to=None, max_packets=200000):
     """Live capture. Returns (result, saved file or None)."""
     possible, why = can_capture()

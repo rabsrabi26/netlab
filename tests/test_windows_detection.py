@@ -157,6 +157,40 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
         finally:
             shutil.rmtree(os.path.dirname(saved_to), ignore_errors=True)
 
+    def test_failed_start_removes_temporary_directory(self):
+        with tempfile.TemporaryDirectory() as parent:
+            capture_dir = os.path.join(parent, "netlab-capture-test")
+            os.mkdir(capture_dir)
+
+            with (
+                mock.patch.object(pcap.tempfile, "mkdtemp", return_value=capture_dir),
+                mock.patch.object(pcap, "run", return_value=(1, "capture busy")),
+            ):
+                with self.assertRaises(ValueError):
+                    pcap.capture_windows(1)
+
+            self.assertFalse(os.path.exists(capture_dir))
+
+    def test_failed_conversion_removes_temporary_directory(self):
+        with tempfile.TemporaryDirectory() as parent:
+            capture_dir = os.path.join(parent, "netlab-capture-test")
+            os.mkdir(capture_dir)
+
+            def failed_conversion(args, timeout):
+                if len(args) > 1 and args[1] == "etl2pcap":
+                    return 1, "conversion failed"
+                return 0, ""
+
+            with (
+                mock.patch.object(pcap.tempfile, "mkdtemp", return_value=capture_dir),
+                mock.patch.object(pcap, "run", side_effect=failed_conversion),
+                mock.patch.object(pcap.time, "sleep"),
+            ):
+                with self.assertRaises(ValueError):
+                    pcap.capture_windows(1)
+
+            self.assertFalse(os.path.exists(capture_dir))
+
     def test_capture_with_save_path_preserves_requested_location(self):
         with tempfile.TemporaryDirectory() as directory:
             requested = os.path.join(directory, "explicit.pcap")
