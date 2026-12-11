@@ -94,7 +94,10 @@ class NetLabServicesTests(unittest.TestCase):
         self.assertIn("started_at", normalized)
         self.assertIn("completed_at", normalized)
         self.assertGreaterEqual(normalized["duration_ms"], 0)
-        self.assertEqual(normalized["legacy"]["data"], expected)
+        self.assertEqual(
+            normalized["legacy"]["data"],
+            {"resolved": True, "run_id": 41},
+        )
 
         self.assertEqual(len(self.store.saved), 1)
         kind, label, data = self.store.saved[0]
