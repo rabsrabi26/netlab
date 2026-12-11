@@ -167,6 +167,9 @@ def make_server(port, db_path, host="127.0.0.1", allowed_network=None, data_dir=
                     result["run_id"] = service.save_result(
                         kind, q.get("label", ""), result
                     )
+                    result = service.add_normalized_result(
+                        "pcap_analysis", result, label=q.get("label", "")
+                    )
                 elif kind in ("survey", "coverage"):
                     p = json.loads(body)
                     label = p.get("label", "")
