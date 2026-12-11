@@ -86,6 +86,15 @@ class NetLabServicesTests(unittest.TestCase):
         dns_test.assert_called_once_with("example.com")
         self.assertEqual(result["resolved"], True)
         self.assertEqual(result["run_id"], 41)
+        normalized = result["normalized_result"]
+        self.assertEqual(normalized["action"], "dns")
+        self.assertEqual(normalized["status"], "completed")
+        self.assertEqual(normalized["result_id"], 41)
+        self.assertEqual(normalized["target"], {"host": "example.com"})
+        self.assertIn("started_at", normalized)
+        self.assertIn("completed_at", normalized)
+        self.assertGreaterEqual(normalized["duration_ms"], 0)
+        self.assertEqual(normalized["legacy"]["data"], expected)
 
         self.assertEqual(len(self.store.saved), 1)
         kind, label, data = self.store.saved[0]
@@ -112,6 +121,8 @@ class NetLabServicesTests(unittest.TestCase):
         dns_test.assert_called_once_with("example.com")
         self.assertEqual(snapshot["result"]["resolved"], True)
         self.assertEqual(snapshot["result"]["run_id"], 41)
+        self.assertEqual(snapshot["result"]["normalized_result"]["action"], "dns")
+        self.assertEqual(snapshot["result"]["normalized_result"]["legacy"]["data"]["resolved"], True)
         self.assertEqual(self.app.get_task(task_id)["state"], "completed")
         self.assertEqual(
             [task["task_id"] for task in self.app.list_tasks()],
@@ -212,9 +223,42 @@ class NetLabServicesTests(unittest.TestCase):
 
                 result = self.app.run_action(kind)
 
-                self.assertEqual(result, {"status": "ok"})
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual(result["normalized_result"]["action"], kind)
+                self.assertEqual(
+                    result["normalized_result"]["legacy"]["data"],
+                    {"status": "ok"},
+                )
 
         self.assertEqual(self.store.saved, [])
+
+    def test_normalized_target_excludes_credentials_and_unapproved_fields(self):
+        self.app.action_registry["snmp"] = lambda params: {"findings": []}
+
+        result = self.app.run_action(
+            "snmp",
+            {
+                "host": "192.0.2.10",
+                "port": 161,
+                "community": "private-secret",
+                "auth_password": "do-not-copy",
+                "user": "operator",
+            },
+            "SNMP check",
+        )
+
+        self.assertEqual(
+            result["normalized_result"]["target"],
+            {"host": "192.0.2.10", "port": 161},
+        )
+        self.assertNotIn(
+            "private-secret",
+            str(result["normalized_result"]["target"]),
+        )
+        self.assertNotIn(
+            "do-not-copy",
+            str(result["normalized_result"]["target"]),
+        )
 
     def test_unknown_action_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown action"):
