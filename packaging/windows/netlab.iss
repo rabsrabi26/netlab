@@ -1,8 +1,8 @@
 #define AppName "NetLab"
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 #define AppPublisher "NetLab"
 #define BuildRoot GetEnv("LOCALAPPDATA") + "\NetLab-Build"
-#define BundleDir BuildRoot + "\dist-tiles-fix\NetLab"
+#define BundleDir BuildRoot + "\dist-0.4.0-20261211-launchfix\NetLab"
 
 [Setup]
 AppId={{A8D4C20F-6B91-4F37-9C25-2E6B7A1D5038}
@@ -29,7 +29,7 @@ Uninstallable=yes
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.db;*.bak"
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.db;*.bak;netlab.portable"
 
 [Icons]
 Name: "{autoprograms}\NetLab"; Filename: "{app}\NetLab.exe"; Parameters: "--desktop"; WorkingDir: "{app}"

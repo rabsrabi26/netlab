@@ -638,6 +638,17 @@ class RunCliTests(unittest.TestCase):
         with mock.patch("sys.argv", ["run.py", *args]):
             runpy.run_path(script, run_name="__main__")
 
+    def test_portable_windows_build_defaults_to_desktop(self):
+        with mock.patch("sys.frozen", True, create=True):
+            with mock.patch("sys.platform", "win32"):
+                with mock.patch("os.path.isfile", return_value=True):
+                    with mock.patch("netlab.desktop.launch") as launch:
+                        with self.assertRaises(SystemExit) as result:
+                            self.run_cli()
+
+        self.assertEqual(result.exception.code, 0)
+        launch.assert_called_once_with(db_path=None)
+
     def test_desktop_mode_dispatches_to_launcher(self):
         with mock.patch("netlab.desktop.launch") as launch:
             with self.assertRaises(SystemExit) as result:

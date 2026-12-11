@@ -19,6 +19,21 @@ ap.add_argument("--lan", action="store_true",
 ap.add_argument("--throughput-server", action="store_true", help="act as the far end of a speed test (TCP 5301)")
 args = ap.parse_args()
 
+# Portable frozen Windows builds open the native desktop interface by default.
+portable_marker = os.path.join(
+    os.path.dirname(os.path.abspath(sys.executable)),
+    "netlab.portable",
+)
+if (
+    getattr(sys, "frozen", False)
+    and sys.platform == "win32"
+    and os.path.isfile(portable_marker)
+    and not args.lan
+    and not args.throughput_server
+):
+    args.desktop = True
+
+
 if args.desktop and args.lan:
     ap.error("--desktop cannot be combined with --lan; desktop mode is localhost-only.")
 if args.desktop and args.throughput_server:

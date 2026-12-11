@@ -43,10 +43,18 @@ def launch(db_path=None):
 
     project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     frozen = bool(getattr(sys, "frozen", False))
+    executable_dir = os.path.dirname(os.path.abspath(sys.executable))
+    portable_marker = os.path.join(executable_dir, "netlab.portable")
+    portable = bool(
+        frozen
+        and sys.platform == "win32"
+        and os.path.isfile(portable_marker)
+    )
     storage = resolve_storage_paths(
-        project_dir,
+        executable_dir if frozen else project_dir,
         db_override=db_path,
         frozen=frozen,
+        portable=portable,
     )
 
     srv = server.make_server(

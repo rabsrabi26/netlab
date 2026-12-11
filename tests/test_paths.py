@@ -179,6 +179,32 @@ class StoragePathTests(unittest.TestCase):
                 home=self.home,
             )
 
+    def test_frozen_portable_mode_uses_data_folder_beside_executable(self):
+        portable_dir = os.path.join(self.app_dir, "data")
+        result = resolve_storage_paths(
+            self.app_dir,
+            environ={"LOCALAPPDATA": os.path.join(self.root, "Local")},
+            system="Windows",
+            home=self.home,
+            frozen=True,
+            portable=True,
+        )
+        self.assertEqual(result.db_path, os.path.join(portable_dir, "netlab.db"))
+        self.assertEqual(result.data_dir, portable_dir)
+        self.assertFalse(os.path.exists(portable_dir))
+
+    def test_portable_mode_respects_explicit_database_override(self):
+        explicit_db = os.path.join(self.root, "chosen", "custom.db")
+        result = resolve_storage_paths(
+            self.app_dir,
+            db_override=explicit_db,
+            system="Windows",
+            frozen=True,
+            portable=True,
+        )
+        self.assertEqual(result.db_path, explicit_db)
+        self.assertEqual(result.data_dir, os.path.dirname(explicit_db))
+
     def test_frozen_mode_ignores_legacy_database(self):
         legacy_db = os.path.join(self.app_dir, "netlab.db")
         platform_dir = os.path.join(self.root, "Local", "NetLab")

@@ -1,3 +1,4 @@
+import os
 import sys
 import threading
 import types
@@ -64,7 +65,7 @@ class DesktopLauncherTests(unittest.TestCase):
         desktop.launch()
 
         self.resolve_storage.assert_called_once_with(
-            mock.ANY, db_override=None, frozen=False
+            mock.ANY, db_override=None, frozen=False, portable=False
         )
         self.make_server.assert_called_once_with(
             0,
@@ -92,13 +93,29 @@ class DesktopLauncherTests(unittest.TestCase):
         self.thread.join.assert_called_once_with(timeout=10)
         self.server.server_close.assert_called_once()
 
-    def test_frozen_launch_uses_frozen_storage_paths(self):
+    def test_frozen_launch_without_marker_uses_installed_storage(self):
         with mock.patch.object(desktop.sys, "frozen", True, create=True):
-            desktop.launch()
+            with mock.patch.object(desktop.sys, "platform", "win32"):
+                with mock.patch.object(desktop.os.path, "isfile", return_value=False):
+                    desktop.launch()
 
         self.resolve_storage.assert_called_once_with(
-            mock.ANY, db_override=None, frozen=True
+            mock.ANY, db_override=None, frozen=True, portable=False
         )
+
+    def test_frozen_windows_launch_with_marker_uses_portable_mode(self):
+        executable = r"C:\Portable\NetLab.exe"
+        with mock.patch.object(desktop.sys, "frozen", True, create=True):
+            with mock.patch.object(desktop.sys, "platform", "win32"):
+                with mock.patch.object(desktop.sys, "executable", executable):
+                    with mock.patch.object(desktop.os.path, "isfile", return_value=True):
+                        desktop.launch()
+
+        args, kwargs = self.resolve_storage.call_args
+        self.assertEqual(args[0], os.path.dirname(os.path.abspath(executable)))
+        self.assertIsNone(kwargs["db_override"])
+        self.assertTrue(kwargs["frozen"])
+        self.assertTrue(kwargs["portable"])
 
     def test_window_creation_failure_still_cleans_up(self):
         self.webview.create_window.side_effect = RuntimeError("window failed")

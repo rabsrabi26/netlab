@@ -4,14 +4,21 @@ All notable changes are listed here. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Added
-- Introduced `NetLabServices`, a UI- and HTTP-independent application service layer for shared NetLab workflows.
-- Added service-layer tests for action dispatch, persistence, receiver operations, history, exports, and delegated analysis.
+- Adaptive tool availability based on detected platform and device capabilities, including DNS and transport socket support.
+- Shared application service layer for UI- and HTTP-independent workflows, with service-layer tests.
+- Windows portable ZIP distribution alongside the standard installable application.
+- Portable Windows storage isolated in a `data` directory beside the application.
 
 ### Changed
-- HTTP handlers now delegate application workflows to the shared service layer while preserving the existing browser dashboard and compatibility interfaces.
+- Navigation now reflects available, limited, and unavailable tools, while preserving manual heatmap use when Wi-Fi scanning is unavailable.
+- HTTP handlers delegate application workflows to the shared service layer while preserving browser dashboard and compatibility interfaces.
+- Improved Windows capability detection and WLAN support.
 
 ### Fixed
+- Improved Windows packet-capture cleanup after failures.
 - Hardened receiver startup and shutdown, including bind failures, startup timeouts, concurrent starts, repeated stops, and automatic expiry cleanup.
 
 ## [0.3.0] - 2026-12-05
