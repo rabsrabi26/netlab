@@ -226,7 +226,18 @@ class Tests(unittest.TestCase):
                 self.assertEqual(c.exception.code, 403); c.exception.close()
             call("/api/survey", json.dumps({"rows": [{"ssid": "=cmd", "dbm": -40}]}).encode(), {"X-NetLab": "1"})
             self.assertIn("'=cmd,-40", call("/api/export?kind=survey").decode())
-            self.assertIn(b"packets", call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"}))
+            pcap_response = json.loads(
+                call("/api/pcap", classic([tcp(1, 2)]), {"X-NetLab": "1"})
+            )
+            self.assertIn("packets", pcap_response)
+            self.assertEqual(
+                pcap_response["normalized_result"]["action"],
+                "pcap_analysis",
+            )
+            self.assertEqual(
+                pcap_response["normalized_result"]["legacy"]["data"]["packets"],
+                pcap_response["packets"],
+            )
             srv.shutdown(); srv.server_close()
 
     def test_http_task_api(self):
@@ -295,6 +306,28 @@ class Tests(unittest.TestCase):
                 self.assertEqual(fetched["state"], "completed", fetched)
                 self.assertEqual(fetched["result"]["ok"], True)
                 self.assertIn("run_id", fetched["result"])
+                self.assertEqual(
+                    fetched["result"]["normalized_result"]["action"],
+                    "http_test",
+                )
+                self.assertEqual(
+                    fetched["result"]["normalized_result"]["legacy"]["data"]["ok"],
+                    True,
+                )
+
+                # The synchronous action API retains legacy top-level fields.
+                with request(
+                    "/api/http_test",
+                    json.dumps({"target": "example"}).encode(),
+                    post_headers,
+                ) as response:
+                    direct = json.loads(response.read())
+                self.assertEqual(direct["ok"], True)
+                self.assertIn("run_id", direct)
+                self.assertEqual(
+                    direct["normalized_result"]["action"],
+                    "http_test",
+                )
 
                 # A terminal task cannot be cancelled again.
                 error = expect_error(
