@@ -2,8 +2,11 @@
 
 import copy
 import os
+import time
+from datetime import datetime, timezone
 
 from .task_manager import TaskManager
+from .results import normalize_result
 
 from . import (
     __version__,
@@ -155,18 +158,75 @@ class NetLabServices:
             "doctor": lambda p: doctor.checks(self.data_dir),
         }
 
+    @staticmethod
+    def _utc_now():
+        """Return an ISO-8601 UTC timestamp for diagnostic metadata."""
+        return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _diagnostic_target(params):
+        """Keep only non-secret target identifiers in normalized metadata."""
+        if not isinstance(params, dict):
+            return None
+        allowed = ("host", "subnet", "interface", "port")
+        target = {
+            key: params[key]
+            for key in allowed
+            if isinstance(params.get(key), (str, int))
+            and not isinstance(params.get(key), bool)
+        }
+        return target or None
+
+    def add_normalized_result(
+        self, kind, legacy_result, label="", params=None,
+        started_at=None, duration_ms=None,
+    ):
+        """Attach an additive normalized envelope without changing stored legacy data."""
+        completed_at = self._utc_now()
+        context = {
+            "platform": {
+                "os": common.PLATFORM,
+                "app_version": __version__,
+            },
+            "target": self._diagnostic_target(params or {}),
+            "label": str(label)[:100],
+            "completed_at": completed_at,
+        }
+        if started_at is not None:
+            context["started_at"] = started_at
+        if duration_ms is not None:
+            context["duration_ms"] = max(0, round(duration_ms))
+        if isinstance(legacy_result.get("run_id"), int):
+            context["result_id"] = legacy_result["run_id"]
+
+        legacy_result["normalized_result"] = normalize_result(
+            kind, legacy_result, context
+        )
+        return legacy_result
+
     def run_action(self, kind, params=None, label=""):
-        """Execute a registered action and persist eligible results."""
+        """Execute an action, persist its legacy payload, then add its normalized view."""
 
         if kind not in self.action_registry:
             raise ValueError("Unknown action.")
 
-        result = self.action_registry[kind](params or {})
+        params = params or {}
+        started_at = self._utc_now()
+        start_clock = time.perf_counter()
+        result = self.action_registry[kind](params)
 
+        # Preserve the original database payload exactly as existing consumers expect.
         if kind not in NOT_SAVED:
             result["run_id"] = self.save_result(kind, label, result)
 
-        return result
+        return self.add_normalized_result(
+            kind,
+            result,
+            label=label,
+            params=params,
+            started_at=started_at,
+            duration_ms=(time.perf_counter() - start_clock) * 1000,
+        )
 
     def save_result(self, kind, label, result):
         """Save a result and return its database run ID."""
