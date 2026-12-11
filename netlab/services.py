@@ -217,7 +217,7 @@ class NetLabServices:
 
         # Preserve the original database payload exactly as existing consumers expect.
         if kind not in NOT_SAVED:
-            result["run_id"] = self.save_result(kind, label, result)
+            result["run_id"] = self.save_result(kind, label, copy.deepcopy(result))
 
         return self.add_normalized_result(
             kind,
