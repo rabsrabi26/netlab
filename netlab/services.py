@@ -199,8 +199,12 @@ class NetLabServices:
         if isinstance(legacy_result.get("run_id"), int):
             context["result_id"] = legacy_result["run_id"]
 
+        # The run identifier is persistence/API metadata, not part of the
+        # original diagnostic payload represented by the normalized legacy view.
+        legacy_data = copy.deepcopy(legacy_result)
+        legacy_data.pop("run_id", None)
         legacy_result["normalized_result"] = normalize_result(
-            kind, legacy_result, context
+            kind, legacy_data, context
         )
         return legacy_result
 
