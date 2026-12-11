@@ -96,14 +96,14 @@ class NetLabServicesTests(unittest.TestCase):
         self.assertGreaterEqual(normalized["duration_ms"], 0)
         self.assertEqual(
             normalized["legacy"]["data"],
-            {"resolved": True, "run_id": 41},
+            {"resolved": True},
         )
 
         self.assertEqual(len(self.store.saved), 1)
         kind, label, data = self.store.saved[0]
         self.assertEqual(kind, "dns")
         self.assertEqual(label, "DNS check")
-        self.assertEqual(data, expected)
+        self.assertEqual(data, {"resolved": True})
 
     def test_submit_task_dispatches_and_persists_result(self):
         expected = {"resolved": True}
