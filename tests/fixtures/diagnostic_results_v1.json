@@ -1,0 +1,596 @@
+{
+  "fixture_schema": "netlab.diagnostic-fixtures/1",
+  "provenance": "Synthetic, sanitized contract fixtures based on the current NetLab 0.4.0 result shapes. Values are illustrative, not live measurements.",
+  "fixtures": [
+    {
+      "action": "discovery",
+      "platform": {
+        "os": "linux"
+      },
+      "target": {
+        "kind": "network",
+        "value": "192.168.50.0/24"
+      },
+      "legacy_data": {
+        "subnet": "192.168.50.0/24",
+        "rows": [
+          {
+            "ip": "192.168.50.1",
+            "mac": "02:00:00:00:00:01",
+            "vendor": "Example Devices",
+            "name": "gateway.example",
+            "found_by": "ping",
+            "open_ports": "443/HTTPS"
+          },
+          {
+            "ip": "192.168.50.20",
+            "mac": "02:00:00:00:00:20",
+            "vendor": "",
+            "name": "",
+            "found_by": "ARP only",
+            "open_ports": ""
+          }
+        ],
+        "findings": [
+          {
+            "level": "info",
+            "text": "2 device(s) found."
+          }
+        ]
+      }
+    },
+    {
+      "action": "latency",
+      "platform": {
+        "os": "windows"
+      },
+      "target": {
+        "kind": "host",
+        "value": "example.net"
+      },
+      "legacy_data": {
+        "host": "example.net",
+        "method": "ping",
+        "summary": {
+          "sent": 4,
+          "received": 4,
+          "loss_pct": 0,
+          "min_ms": 18.2,
+          "avg_ms": 21.4,
+          "median_ms": 20.8,
+          "max_ms": 25.1,
+          "p95_ms": 25.1,
+          "stdev_ms": 2.5,
+          "jitter_ms": 2.3
+        },
+        "findings": [
+          {
+            "level": "good",
+            "text": "Packet loss 0%."
+          },
+          {
+            "level": "good",
+            "text": "Average latency 21.4 ms."
+          }
+        ],
+        "rows": [
+          {
+            "probe": 1,
+            "ms": 18.2
+          },
+          {
+            "probe": 2,
+            "ms": 20.8
+          },
+          {
+            "probe": 3,
+            "ms": 21.5
+          },
+          {
+            "probe": 4,
+            "ms": 25.1
+          }
+        ]
+      }
+    },
+    {
+      "action": "dns",
+      "platform": {
+        "os": "linux"
+      },
+      "target": {
+        "kind": "host",
+        "value": "example.net"
+      },
+      "legacy_data": {
+        "host": "example.net",
+        "rows": [
+          {
+            "try": 1,
+            "ms": 24.7,
+            "answer": "203.0.113.10"
+          },
+          {
+            "try": 2,
+            "ms": 1.2,
+            "answer": "203.0.113.10"
+          }
+        ],
+        "findings": [
+          {
+            "level": "good",
+            "text": "First lookup 24.7 ms (later ones are usually cached)."
+          }
+        ]
+      }
+    },
+    {
+      "action": "traceroute",
+      "platform": {
+        "os": "linux"
+      },
+      "target": {
+        "kind": "host",
+        "value": "example.net"
+      },
+      "legacy_data": {
+        "host": "example.net",
+        "address": "203.0.113.10",
+        "rows": [
+          {
+            "hop": 1,
+            "address": "192.168.50.1",
+            "ms": 1.2,
+            "replies": 3
+          },
+          {
+            "hop": 2,
+            "address": "*",
+            "ms": null,
+            "replies": 0
+          },
+          {
+            "hop": 3,
+            "address": "203.0.113.10",
+            "ms": 22.6,
+            "replies": 3
+          }
+        ],
+        "findings": [
+          {
+            "level": "good",
+            "text": "Reached example.net in 3 hop(s)."
+          },
+          {
+            "level": "info",
+            "text": "Silent hops (*) are common: many routers do not reply to probes."
+          }
+        ]
+      }
+    },
+    {
+      "action": "throughput",
+      "platform": {
+        "os": "windows"
+      },
+      "target": {
+        "kind": "host",
+        "value": "192.168.50.20"
+      },
+      "legacy_data": {
+        "host": "192.168.50.20",
+        "rows": [
+          {
+            "direction": "upload",
+            "MB": 18.4,
+            "seconds": 5.1,
+            "Mbps": 28.86
+          },
+          {
+            "direction": "download",
+            "MB": 22.1,
+            "seconds": 5,
+            "Mbps": 35.36
+          }
+        ],
+        "findings": [
+          {
+            "level": "info",
+            "text": "Upload: 28.86 Mbps (single TCP stream)."
+          },
+          {
+            "level": "info",
+            "text": "Download: 35.36 Mbps (single TCP stream)."
+          }
+        ]
+      }
+    },
+    {
+      "action": "internet",
+      "platform": {
+        "os": "linux"
+      },
+      "target": {
+        "kind": "service",
+        "value": "https://speed.cloudflare.com"
+      },
+      "legacy_data": {
+        "host": "https://speed.cloudflare.com",
+        "rows": [
+          {
+            "direction": "download",
+            "MB": 8.4,
+            "seconds": 4.2,
+            "Mbps": 16
+          },
+          {
+            "direction": "upload",
+            "MB": 3.1,
+            "seconds": 4,
+            "Mbps": 6.2
+          }
+        ],
+        "request_ms": 32.5,
+        "findings": [
+          {
+            "level": "info",
+            "text": "Download: 16 Mbps."
+          },
+          {
+            "level": "info",
+            "text": "Upload: 6.2 Mbps."
+          },
+          {
+            "level": "info",
+            "text": "Median small-request time 32.5 ms (includes connection and TLS setup)."
+          },
+          {
+            "level": "info",
+            "text": "Used about 11.5 MB of data. Single connection, so fast links may read lower than multi-stream tests."
+          }
+        ]
+      }
+    },
+    {
+      "action": "receiver",
+      "platform": {
+        "os": "windows"
+      },
+      "legacy_data": {
+        "running": false,
+        "port": 5301,
+        "ip": "192.168.50.10",
+        "subnet_note": ""
+      }
+    },
+    {
+      "action": "wifi",
+      "platform": {
+        "os": "linux"
+      },
+      "legacy_data": {
+        "rows": [
+          {
+            "ssid": "ExampleNet",
+            "bssid": "02:11:22:33:44:55",
+            "frequency": 5180,
+            "channel": 36,
+            "band": "5",
+            "width": "80 MHz",
+            "signal_dbm": -54,
+            "dbm_estimated": false,
+            "security": "WPA2"
+          },
+          {
+            "ssid": "GuestExample",
+            "bssid": "02:11:22:33:44:66",
+            "frequency": 2412,
+            "channel": 1,
+            "band": "2.4",
+            "width": "20 MHz",
+            "signal_dbm": -72,
+            "dbm_estimated": true,
+            "security": "OPEN"
+          }
+        ],
+        "findings": [
+          {
+            "level": "info",
+            "text": "2 access point radio(s) visible."
+          },
+          {
+            "level": "warn",
+            "text": "'GuestExample' is open (no password)."
+          },
+          {
+            "level": "info",
+            "text": "dBm values are estimated from the OS signal percentage. State this in research results."
+          }
+        ],
+        "channels": {
+          "5": [
+            {
+              "channel": 36,
+              "score": 1,
+              "overlapping_aps": 0
+            },
+            {
+              "channel": 40,
+              "score": 0,
+              "overlapping_aps": 0
+            }
+          ],
+          "2.4": [
+            {
+              "channel": 1,
+              "score": 1,
+              "overlapping_aps": 0
+            },
+            {
+              "channel": 6,
+              "score": 0,
+              "overlapping_aps": 0
+            },
+            {
+              "channel": 11,
+              "score": 0,
+              "overlapping_aps": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "action": "snmp",
+      "platform": {
+        "os": "linux"
+      },
+      "target": {
+        "kind": "host",
+        "value": "192.168.50.2"
+      },
+      "legacy_data": {
+        "host": "192.168.50.2",
+        "device": {
+          "description": "Example managed switch",
+          "uptime_ticks": 864000,
+          "name": "switch-example"
+        },
+        "interval_s": 2,
+        "rows": [
+          {
+            "if": 1,
+            "name": "LAN1",
+            "status": "up",
+            "speed_mbps": 1000,
+            "in_mbps": 125.4,
+            "out_mbps": 80.2,
+            "in_util_pct": 12.54,
+            "out_util_pct": 8.02,
+            "in_errors_total": 0,
+            "out_errors_total": 0,
+            "in_errors_new": 0,
+            "out_errors_new": 0
+          }
+        ],
+        "findings": [
+          {
+            "level": "info",
+            "text": "switch-example: 1 interface(s), 1 up."
+          }
+        ]
+      }
+    },
+    {
+      "action": "capture",
+      "platform": {
+        "os": "linux"
+      },
+      "status": "unavailable",
+      "limitations": [
+        "Live packet capture is not available without the required platform permission; this fixture represents the unavailable-capability path."
+      ],
+      "legacy_data": {
+        "error": "Live capture needs root privileges.",
+        "saved_to": null
+      }
+    },
+    {
+      "action": "cellular",
+      "platform": {
+        "os": "android"
+      },
+      "status": "completed",
+      "limitations": [
+        "Cell and radio fields depend on Android device, modem, carrier, and Termux:API support."
+      ],
+      "legacy_data": {
+        "operator": "Example Mobile",
+        "network_type": "LTE",
+        "roaming": false,
+        "data_state": "connected",
+        "rows": [
+          {
+            "type": "LTE",
+            "dbm": -96,
+            "rsrp": -96,
+            "rsrq": -11,
+            "sinr": 12,
+            "cell_id": 123456,
+            "pci": 42,
+            "area_code": 1234,
+            "serving": "yes"
+          }
+        ],
+        "findings": [
+          {
+            "level": "info",
+            "text": "Serving LTE cell signal is -96 dBm."
+          }
+        ]
+      }
+    },
+    {
+      "action": "coverage_sample",
+      "platform": {
+        "os": "android"
+      },
+      "status": "partial",
+      "limitations": [
+        "Latitude and longitude intentionally redacted in this fixture; real coverage samples can contain sensitive location data."
+      ],
+      "legacy_data": {
+        "time": "2026-01-01T12:00:00+0000",
+        "lat": null,
+        "lon": null,
+        "accuracy_m": 35,
+        "speed_mps": 0,
+        "type": "LTE",
+        "dbm": -96,
+        "rsrp": -96,
+        "rsrq": -11,
+        "sinr": 12,
+        "cell_id": 123456,
+        "pci": 42,
+        "area_code": 1234,
+        "operator": "Example Mobile"
+      }
+    },
+    {
+      "action": "usage",
+      "platform": {
+        "os": "linux"
+      },
+      "legacy_data": {
+        "rows": [
+          {
+            "interface": "eth0",
+            "received_MB": 125.4,
+            "sent_MB": 18.2,
+            "down_Mbps": 12.4,
+            "up_Mbps": 1.8,
+            "MB_since_last_run": 3.2
+          }
+        ],
+        "interval_s": 10,
+        "findings": [
+          {
+            "level": "info",
+            "text": "143.6 MB counted across interfaces since they started. Virtual adapters can count the same traffic twice."
+          }
+        ]
+      }
+    },
+    {
+      "action": "doctor",
+      "platform": {
+        "os": "windows"
+      },
+      "legacy_data": {
+        "rows": [
+          {
+            "check": "NetLab",
+            "status": "info",
+            "detail": "version 0.4.0, Python 3.13.0, windows"
+          },
+          {
+            "check": "Local address",
+            "status": "good",
+            "detail": "A local network route is available."
+          },
+          {
+            "check": "Live capture",
+            "status": "warn",
+            "detail": "Run with administrator privileges to enable capture."
+          }
+        ],
+        "findings": [
+          {
+            "level": "info",
+            "text": "NetLab: version 0.4.0, Python 3.13.0, windows"
+          },
+          {
+            "level": "good",
+            "text": "Local address: A local network route is available."
+          },
+          {
+            "level": "warn",
+            "text": "Live capture: Run with administrator privileges to enable capture."
+          }
+        ]
+      }
+    },
+    {
+      "action": "pcap_analysis",
+      "platform": {
+        "os": "linux"
+      },
+      "status": "completed",
+      "limitations": [
+        "Offline capture analysis can reveal internal addresses and application metadata; this fixture uses documentation-only addresses."
+      ],
+      "legacy_data": {
+        "summary": {
+          "packets": 120,
+          "bytes": 84500,
+          "duration_s": 4.25,
+          "avg_mbps": 0.159059
+        },
+        "findings": [
+          {
+            "level": "info",
+            "text": "3 TCP resets. Many resets can mean closed ports, firewalls or app crashes."
+          }
+        ],
+        "rows": [
+          {
+            "protocol": "HTTPS/TLS",
+            "packets": 78
+          },
+          {
+            "protocol": "DNS",
+            "packets": 12
+          },
+          {
+            "protocol": "TCP other",
+            "packets": 30
+          }
+        ],
+        "talkers": [
+          {
+            "source": "192.0.2.10",
+            "bytes": 50000
+          },
+          {
+            "source": "192.0.2.20",
+            "bytes": 34500
+          }
+        ],
+        "flows": [
+          {
+            "flow": "192.0.2.10:50000 > 192.0.2.20:443 TCP",
+            "bytes": 50000
+          }
+        ],
+        "timeline": [
+          {
+            "second": 0,
+            "bytes": 12000
+          },
+          {
+            "second": 1,
+            "bytes": 22000
+          },
+          {
+            "second": 2,
+            "bytes": 28000
+          },
+          {
+            "second": 3,
+            "bytes": 22500
+          }
+        ]
+      }
+    }
+  ]
+}
